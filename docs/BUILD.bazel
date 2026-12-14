@@ -14,6 +14,7 @@ scaladoc_site(
     index = "//:README.md",
     pages = [
         "src/glossary.md",
+        "src/maybe-optional-option.md",
         "src/open-questions.md",
         "src/why.md",
     ],
