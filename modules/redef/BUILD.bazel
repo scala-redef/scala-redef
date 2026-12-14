@@ -13,54 +13,56 @@ scala_library(
         "-language:experimental.captureChecking",
         "-language:experimental.into",
         "-language:experimental.modularity",
+        "-experimental",
         "-Yexplicit-nulls",
         "-Wsafe-init",
+        "-explain-cyclic",
     ],
     visibility = ["//visibility:public"],
 )
 
 scala_library(
     name = "utest_suite",
-    scalacopts = ["-experimental"],
+    testonly = True,
     srcs = ["test/src/redef/ResultSuite.scala"],
+    scalacopts = ["-experimental"],
     deps = [
         ":redef",
         "@maven//:com_lihaoyi_sourcecode_3",
         "@maven//:com_lihaoyi_utest_3",
     ],
-    testonly = True,
 )
 
 java_test(
     name = "utest_test",
-    main_class = "redef.UtestMain",
-    runtime_deps = [":utest_suite"],
     size = "small",
+    main_class = "redef.UtestMain",
     use_testrunner = False,
+    runtime_deps = [":utest_suite"],
 )
 
 scala_library(
     name = "scalacheck_suite",
-    scalacopts = ["-experimental"],
+    testonly = True,
     srcs = ["test/src/redef/ResultProperties.scala"],
+    scalacopts = ["-experimental"],
     deps = [
         ":redef",
         "@maven//:org_scalacheck_scalacheck_3",
     ],
-    testonly = True,
 )
 
 java_test(
     name = "scalacheck_test",
-    main_class = "redef.ScalaCheckMain",
-    runtime_deps = [":scalacheck_suite"],
     size = "small",
+    main_class = "redef.ScalaCheckMain",
     use_testrunner = False,
+    runtime_deps = [":scalacheck_suite"],
 )
 
 filegroup(
     name = "negative_compile_fixture",
+    testonly = True,
     srcs = ["test/src/redef/try/TryCaptureTest.scala"],
     tags = ["manual"],
-    testonly = True,
 )

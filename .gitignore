@@ -4,7 +4,9 @@
 skills-lock.json
 
 .bazelrc.user
+.bazelbsp
 /bazel-*
+maven_install.json
 
 .scala-build/
 .bloop/

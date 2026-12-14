@@ -1,0 +1,6 @@
+targets:
+    @//...:all
+
+allow_manual_targets_sync: false
+
+derive_targets_from_directories: false

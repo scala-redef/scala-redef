@@ -2,6 +2,8 @@ index: index.md
 subsection:
   - title: Why redef
     page: why.md
+  - title: Maybe, Optional, and Option
+    page: maybe-optional-option.md
   - title: Glossary
     page: glossary.md
   - title: Open questions
