@@ -1,9 +1,18 @@
 load("@rules_java//java:java_test.bzl", "java_test")
 load("@rules_scala//scala:scala.bzl", "scala_library")
 
+TEST_SCALACOPTS = [
+    "-experimental",
+    "-source:future",
+    "-Wconf:id=E092:error,id=E165:error",
+]
+
 scala_library(
     name = "redef",
-    srcs = glob(["src/**/*.scala"]),
+    srcs = glob([
+        "src/**/*.scala",
+        "src-jvm/**/*.scala",
+    ]),
     scalacopts = [
         "-language:experimental.namedTypeArguments",
         "-language:experimental.genericNumberLiterals",
@@ -15,6 +24,7 @@ scala_library(
         "-language:experimental.modularity",
         "-experimental",
         "-Yexplicit-nulls",
+        "-Wconf:id=E092:error",
         "-Wsafe-init",
         "-explain-cyclic",
     ],
@@ -25,7 +35,7 @@ scala_library(
     name = "utest_suite",
     testonly = True,
     srcs = ["test/src/redef/ResultSuite.scala"],
-    scalacopts = ["-experimental"],
+    scalacopts = TEST_SCALACOPTS,
     deps = [
         ":redef",
         "@maven//:com_lihaoyi_sourcecode_3",
@@ -36,7 +46,7 @@ scala_library(
 java_test(
     name = "utest_test",
     size = "small",
-    main_class = "redef.UtestMain",
+    main_class = "redef.testing.UtestMain",
     use_testrunner = False,
     runtime_deps = [":utest_suite"],
 )
@@ -44,8 +54,8 @@ java_test(
 scala_library(
     name = "scalacheck_suite",
     testonly = True,
-    srcs = ["test/src/redef/ResultProperties.scala"],
-    scalacopts = ["-experimental"],
+    srcs = glob(["test/src/redef/*Properties.scala"]),
+    scalacopts = TEST_SCALACOPTS,
     deps = [
         ":redef",
         "@maven//:org_scalacheck_scalacheck_3",
@@ -55,7 +65,7 @@ scala_library(
 java_test(
     name = "scalacheck_test",
     size = "small",
-    main_class = "redef.ScalaCheckMain",
+    main_class = "ScalaCheckMain",
     use_testrunner = False,
     runtime_deps = [":scalacheck_suite"],
 )

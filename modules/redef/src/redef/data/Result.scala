@@ -533,12 +533,8 @@ object Result:
         @implicitNotFound("${E} is not a Result[${U}, ${F}]")
         ev: E <:< Result[U, F]
     ): Result[U, F] = result match {
-      case Ok(t) => result.asInstanceOf[Result[U, F]]
-      case Err(e) =>
-        ev(e) match {
-          case Ok(u)  => Ok(u)
-          case Err(f) => Err(f)
-        }
+      case Ok(t)  => Ok(t)
+      case Err(e) => ev(e)
     }
 
     @experimental

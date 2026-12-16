@@ -1,5 +1,5 @@
 MILL := mill
-TASK_TARGET := redef.jvm[]
+TASK_TARGET := redef.base._
 
 .PHONY: bloop
 bloop:

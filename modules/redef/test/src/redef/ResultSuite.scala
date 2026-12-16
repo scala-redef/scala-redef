@@ -1,8 +1,9 @@
 package redef.testing
 
-import redef.data.Result
+import redef.data.Result.{Ok, Err}
+import redef.data.{Result, Present}
 
-import utest.*
+import utest.{Tests, TestSuite}
 
 object ResultSuite extends TestSuite:
   val tests = Tests:
