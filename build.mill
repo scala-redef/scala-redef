@@ -7,7 +7,7 @@ import mill.scalanativelib.ScalaNativeModule
 
 trait BaseModule extends ScalaModule:
   def scalaVersion = "3.8.4"
-  override def moduleDir = mill.api.BuildCtx.workspaceRoot / "modules" / "redef"
+  override def moduleDir = mill.api.BuildCtx.workspaceRoot / "modules" / "base"
   def scalacOptions = Seq(
     "-experimental",
     "-source:future",

@@ -1,0 +1,7 @@
+package build.modules.testing
+
+object `package` extends build.CommonModule:
+
+  def artifactName = "redef-testing"
+
+  object test extends CommonTestModule
