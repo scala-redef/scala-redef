@@ -1,0 +1,7 @@
+package build.modules.knot
+
+object `package` extends build.CommonModule:
+
+  def artifactName = "redef-knot"
+
+  object test extends CommonTestModule
