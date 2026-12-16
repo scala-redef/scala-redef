@@ -1,60 +1,15 @@
+//| mill-version: 1.4.1
 package build
 
-import $ivy.`de.tototec::de.tobiasroeser.mill.vcs.version::0.4.1`
-import $ivy.`com.goyeau::mill-scalafix::0.4.0`
-import $ivy.`com.github.lolgab::mill-mima::0.0.24`
-import $ivy.`com.lihaoyi::mill-contrib-bloop:`
+import mill.*, scalalib.*
+import mill.scalajslib.ScalaJSModule
+import mill.scalanativelib.ScalaNativeModule
 
-import mill.{scalalib, scalajslib, scalanativelib, Module}
-import mill.{Agg}
-import mill.define.{Cross, Task}
-import mill.contrib.bloop.Bloop
-import scalalib.DepSyntax // for `ivy` string interpolator
-import scalalib.{CrossScalaModule,ScalaModule, TestModule, PublishModule, PlatformScalaModule}
-import scalalib.publish.{Developer, PomSettings, VersionControl}
-import scalalib.publish.License.Common.Apache2
-import scalalib.scalafmt.ScalafmtModule
-import scalajslib.ScalaJSModule
-import scalanativelib.ScalaNativeModule
-import scalanativelib.api.{LTO, ReleaseMode}
-
-import de.tobiasroeser.mill.vcs.version.VcsVersion
-import com.goyeau.mill.scalafix.{ScalafixModule => FixModule}
-
-def format = ScalafmtModule
-def bloop = Bloop
-
-val scalaNextVersion = sys.props.get("scalaNextVersion")
-val scalaVersions = Seq("3.7.1") ++ scalaNextVersion
-
-trait ArtifactPublishModule extends PublishModule {
-  def pomSettings = PomSettings(
-    description = "The missing predef for Scala and for future",
-    organization = "io.lqhuang",
-    url = "https://github.com/scala-redef/scala-redef",
-    licenses = Seq(Apache2),
-    versionControl = VersionControl.github("scala-redef", "scala-redef"),
-    developers = Seq(
-      Developer("lqhuang", "Lanqing Huang", "https://github.com/lqhuang"),
-    ),
-  )
-
-  def publishVersion = VcsVersion.vcsState().format()
-}
-
-
-  // def scalafixIvyDeps = Agg(
-  //   ivy"com.github.lolgab::mill-scalafix:0.4.0",
-  //   ivy"ch.epfl.scala::sbt-scalafix:2.5.1",
-  // )
-
-
-trait RedefModule extends CrossScalaModule
-    with ArtifactPublishModule
-    with PlatformScalaModule {
-  // def scalacPluginIvyDeps = Agg(ivy"com.lihaoyi:::acyclic:0.3.18")
-
+trait BaseModule extends ScalaModule:
+  def scalaVersion = "3.8.4"
+  override def moduleDir = mill.api.BuildCtx.workspaceRoot / "modules" / "redef"
   def scalacOptions = Seq(
+    "-experimental",
     "-source:future",
     "-language:experimental.namedTypeArguments",
     "-language:experimental.genericNumberLiterals",
@@ -65,46 +20,53 @@ trait RedefModule extends CrossScalaModule
     "-language:experimental.into",
     "-language:experimental.modularity",
     "-Yexplicit-nulls",
+    "-Wconf:id=E092:error",
     "-Wsafe-init",
-    // "-P:acyclic:force",
-  )
-}
-
-object redef extends Module {
-  object jvm extends Cross[RedefModule](scalaVersions) {}
-  trait JvmModule extends RedefModule with ScalaModule {
-    object test extends ScalaTests with TestModule.Munit {
-      def ivyDeps = Agg(ivy"org.scalameta::munit:1.0.4")
-    }
-  }
-
-  object js extends Cross[RedefModule](scalaVersions) {  }
-  trait JsModule extends RedefModule with ScalaJSModule {
-    object test extends ScalaJSTests with TestModule.Munit {
-      def ivyDeps = Agg(
-        ivy"com.lihaoyi::utest::0.10.0-RC1",
-      )
-    }
-  }
-
-  object native extends Cross[RedefModule](scalaVersions) {}
-  trait NativeModule extends RedefModule with ScalaNativeModule {
-  def scalaNativeVersion = "0.5.7"
-
-  def scalacOptions = super.scalacOptions() ++ Seq(
-    "-P:scalanative:genStaticForwardersForNonTopLevelObjects"
   )
 
-  // def releaseMode = ReleaseMode.ReleaseFast
-  def releaseMode = ReleaseMode.Debug
+  trait BaseTests extends ScalaTests with TestModule.Utest:
+    def scalacOptions = Seq("-experimental", "-source:future", "-Wconf:id=E092:error,id=E165:error")
+    def mvnDeps = Seq(
+      mvn"com.lihaoyi::utest::0.10.0-RC1",
+      mvn"org.scalacheck::scalacheck::1.19.0",
+    )
+    // Nested directories contain upstream reference tests and negative fixtures.
+    def sources = Task.Sources(os.list(this.moduleDir / "src" / "redef").filter(_.ext == "scala")*)
 
-  def nativeLTO = LTO.Thin
+object redef extends Module:
+  object base extends Module:
+    object jvm extends BaseModule:
+      def sources = Task.Sources(moduleDir / "src", moduleDir / "src-jvm")
+      def negativeSources = Task.Sources(os.list(moduleDir / "test" / "src" / "redef" / "try")
+        .filter(p => p.last.startsWith("SafeTry") && p.ext == "scala")*)
 
-  def nativeIncrementalCompilation = true
-  object test extends ScalaNativeTests with TestModule.Munit {
-      def ivyDeps = Agg(
-        ivy"com.lihaoyi::utest::0.10.0-RC1"
-      )
-    }
-  }
-}
+      // typeChecks stops before capture checking and unchecked pattern diagnostics.
+      def checkSafeTry = Task {
+        val compiler = scalaCompilerClasspath().map(_.path).mkString(java.io.File.pathSeparator)
+        val cp = (compileClasspath().map(_.path) :+ compile().classes.path).mkString(java.io.File.pathSeparator)
+        val options = (scalacOptions() ++ test.scalacOptions()).distinct
+        for source <- negativeSources().map(_.path) do
+          val result = os.proc(os.Path(sys.props("java.home")) / "bin" / "java", "-cp", compiler,
+            "dotty.tools.dotc.Main", "-classpath", cp, "-color:never", "-d", Task.dest, options, source
+          ).call(check = false, stderr = os.Pipe)
+          val expected = os.read.lines(source).zipWithIndex.collect {
+            case (s"$_// $code", i) => (code, i + 1)
+          }
+          val diagnostics = raw"-- \[(E\d+)\].*Error: .*\.scala:(\d+):".r
+          val actual = diagnostics.findAllMatchIn(result.err.text()).map(m => (m.group(1), m.group(2).toInt)).toSeq
+          require(result.exitCode == 1 && expected.nonEmpty && actual == expected, result.err.text())
+      }
+
+      object test extends BaseTests:
+        override def compile = Task {
+          checkSafeTry()
+          super.compile()
+        }
+
+    object js extends BaseModule with ScalaJSModule:
+      def scalaJSVersion = "1.23.0"
+      object test extends ScalaJSTests with BaseTests
+
+    object native extends BaseModule with ScalaNativeModule:
+      def scalaNativeVersion = "0.5.13"
+      object test extends ScalaNativeTests with BaseTests

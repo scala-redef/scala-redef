@@ -1,13 +1,14 @@
 package redef.math
 
 import scala.annotation.targetName
-import scala.math.{Numeric, Ordered}
+import scala.math.Numeric
+import scala.reflect.TypeTest
 
 import _root_.redef.data.SafeTry
 
 class OverflowException extends Exception
 
-trait SafeArithmetic[T, E <: OverflowException](using Numeric[T]) {
+trait SafeArithmetic[T <: Matchable, E <: OverflowException](using Numeric[T], TypeTest[Exception, E]) {
   def negateExact(x: T): T throws E
   def addExact(x: T, y: T): T throws E
   def subtractExact(x: T, y: T): T throws E
@@ -50,25 +51,25 @@ trait SafeArithmetic[T, E <: OverflowException](using Numeric[T]) {
   }
 }
 
+// Both overflow and division by zero use the declared error channel.
+private def checked[T](operation: => T): T throws OverflowException =
+  try operation
+  catch case _: ArithmeticException => throw new OverflowException
 
 given SafeArithmetic[Int, OverflowException](using Numeric[Int]):
-  def negateExact(x: Int): Int throws OverflowException  =
-    try {
-      math.negateExact(x)
-    } catch {
-      case e: ArithmeticException => throw new OverflowException
-    }
-  def addExact(x: Int, y: Int): Int throws OverflowException = math.addExact(x, y)
-  def subtractExact(x: Int, y: Int): Int throws OverflowException = math.subtractExact(x, y)
-  def multiplyExact(x: Int, y: Int): Int throws OverflowException = math.multiplyExact(x, y)
-  def floorDivExact(x: Int, y: Int): Int throws OverflowException = math.floorDiv(x, y)
-  def floorModExact(x: Int, y: Int): Int throws OverflowException = math.floorMod(x, y)
-
+  def negateExact(x: Int): Int throws OverflowException = checked(math.negateExact(x))
+  def addExact(x: Int, y: Int): Int throws OverflowException = checked(math.addExact(x, y))
+  def subtractExact(x: Int, y: Int): Int throws OverflowException = checked(math.subtractExact(x, y))
+  def multiplyExact(x: Int, y: Int): Int throws OverflowException = checked(math.multiplyExact(x, y))
+  def floorDivExact(x: Int, y: Int): Int throws OverflowException =
+    if y == -1 then negateExact(x) else checked(math.floorDiv(x, y))
+  def floorModExact(x: Int, y: Int): Int throws OverflowException = checked(math.floorMod(x, y))
 
 given SafeArithmetic[Long, OverflowException](using Numeric[Long]):
-  def negateExact(x: Long): Long throws OverflowException = math.negateExact(x)
-  def addExact(x: Long, y: Long): Long throws OverflowException = math.addExact(x, y)
-  def subtractExact(x: Long, y: Long): Long throws OverflowException = math.subtractExact(x, y)
-  def multiplyExact(x: Long, y: Long): Long throws OverflowException = math.multiplyExact(x, y)
-  def floorDivExact(x: Long, y: Long): Long throws OverflowException = math.floorDiv(x, y)
-  def floorModExact(x: Long, y: Long): Long throws OverflowException = math.floorMod(x, y)
+  def negateExact(x: Long): Long throws OverflowException = checked(math.negateExact(x))
+  def addExact(x: Long, y: Long): Long throws OverflowException = checked(math.addExact(x, y))
+  def subtractExact(x: Long, y: Long): Long throws OverflowException = checked(math.subtractExact(x, y))
+  def multiplyExact(x: Long, y: Long): Long throws OverflowException = checked(math.multiplyExact(x, y))
+  def floorDivExact(x: Long, y: Long): Long throws OverflowException =
+    if y == -1L then negateExact(x) else checked(math.floorDiv(x, y))
+  def floorModExact(x: Long, y: Long): Long throws OverflowException = checked(math.floorMod(x, y))

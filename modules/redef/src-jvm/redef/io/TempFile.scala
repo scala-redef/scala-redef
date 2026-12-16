@@ -4,9 +4,7 @@ import java.io.{IOException}
 import java.io.File
 import java.nio.file.{DirectoryNotEmptyException}
 import java.nio.file.Files
-import java.nio.file.Path
 
-import scala.util.Either
 import scala.util.Using.Releasable
 
 object TempFileUtils {

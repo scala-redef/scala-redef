@@ -396,7 +396,11 @@ object Optional:
      *   $null.
      */
     final inline def collect[B](pf: PartialFunction[A, B]): Optional[B] =
-      if !isEmpty then pf.lift(self.get) else null
+      if isEmpty then null
+      else
+        pf.lift(self.get) match
+          case Some(value) => Present(value)
+          case None        => null
 
     /**
      * Returns this $option if it is nonempty, otherwise return the result of
@@ -546,54 +550,26 @@ object Optional:
       then Err(new NoSuchElementException("null.get"))
       else Ok(self.get)
 
-    given [A, B](using ce: CanEqual[A, B]): CanEqual[Optional[A], Optional[B]] =
-      CanEqual.derived
+  given [A, B](using ce: CanEqual[A, B]): CanEqual[Optional[A], Optional[B]] =
+    CanEqual.derived
 
-    // given IterableOnce[A] with
+  /** An implicit conversion that converts an option to an iterable value. */
+  implicit def option2Iterable[A](xo: Optional[A]): Iterable[A] =
+    xo.toList
 
-    //   def iterator: Iterator[A] =
-    //     if isEmpty then Iterator.empty else Iterator.single(get)
+  /** Creates `Present(x)` if `x` is not null, and null otherwise. */
+  inline def apply[A](x: A | Null): Optional[A] =
+    if x == null then null else Present(x)
 
-    //   override def knownSize: Int = if isEmpty then 0 else 1
+  /** Returns the empty optional. */
+  inline def empty[A]: Optional[A] = null
 
-    // end given
+  /** Evaluates and wraps `a` only when `cond` is true. */
+  inline def when[A](cond: Boolean)(a: => A): Optional[A] =
+    if cond then Present(a) else null
 
-    /** An implicit conversion that converts an option to an iterable value. */
-    implicit def option2Iterable[A](xo: Optional[A]): Iterable[A] =
-      if xo.isEmpty then Iterable.empty else Iterable.single(xo.get)
-
-    /**
-     * An Optional factory which creates `Present(x)` if the argument is not
-     * null, and null if it is null.
-     *
-     * @param x
-     *   the value
-     * @return
-     *   Present(value) if value != null, `null` if value == null
-     */
-    inline def apply[A](x: A | Null): Optional[A] =
-      if x == null then null else Present(x)
-
-    /**
-     * An Optional factory which returns `null` in a manner consistent with the
-     * collections hierarchy.
-     */
-    inline def empty[A]: Optional[A] = null
-
-    /**
-     * When a given condition is true, evaluates the `a` argument and returns
-     * `Present(a)`. When the condition is false, `a` is not evaluated and
-     * `null` is returned.
-     */
-    inline def when[A](cond: Boolean)(a: => A): Optional[A] =
-      if cond then Present(a) else null
-
-    /**
-     * Unless a given condition is true, this will evaluate the `a` argument and
-     * return `Present(a)`. Otherwise, `a` is not evaluated and `null` is
-     * returned.
-     */
-    inline def unless[A](cond: Boolean)(a: => A): Optional[A] =
-      when(!cond)(a)
+  /** Evaluates and wraps `a` only when `cond` is false. */
+  inline def unless[A](cond: Boolean)(a: => A): Optional[A] =
+    when(!cond)(a)
 
 end Optional

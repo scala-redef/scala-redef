@@ -1,6 +1,6 @@
 package redef.data
 
-import scala.runtime.Statics
+import scala.reflect.TypeTest
 import scala.util.control.NonFatal
 
 /**
@@ -37,21 +37,9 @@ import scala.util.control.NonFatal
  *
  * }}}
  *
- * An important property of `Try` shown in the above example is its ability to
- * ''pipeline'', or chain, operations, catching exceptions along the way. The
- * `flatMap` and `map` combinators in the above example each essentially pass
- * off either their successfully completed value, wrapped in the `Ok` type for
- * it to be further operated upon by the next combinator in the chain, or the
- * exception wrapped in the `Failure` type usually to be simply passed on down
- * the chain. Combinators such as `recover` and `recoverWith` are designed to
- * provide some type of default behavior in the case of failure.
- *
- * ''Note'': only non-fatal exceptions are caught by the combinators on `Try`
- * (see [[scala.util.control.NonFatal]]). Serious system errors, on the other
- * hand, will be thrown.
- *
- * ''Note:'': all Try combinators will catch exceptions and return failure
- * unless otherwise specified in the documentation.
+ * `Try.apply`, `filter` and `collect` capture non-fatal exceptions. As `Try`
+ * is a type alias, `Result.map` and `Result.flatMap` propagate existing errors
+ * but do not catch exceptions. Use `flatMap(x => Try(f(x)))` if `f` can throw.
  */
 type Try[+T] = Result[T, Throwable]
 
@@ -66,7 +54,7 @@ object Try:
      * `Failure`.
      */
     def get: T = result match {
-      case Ok(value)      => value.asInstanceOf[T]
+      case Ok(value)      => value
       case Err(exception) => throw exception
     }
 
@@ -75,26 +63,21 @@ object Try:
      * in a `Ok`. If this is a `Ok`, returns a `Failure` containing an
      * `UnsupportedOperationException`.
      */
-    inline def failed: Try[Throwable] =
-      result.swap.asInstanceOf[Try[Throwable]]
+    def failed: Try[Throwable] = result match
+      case Err(e) => Ok(e)
+      case Ok(_)  => Err(new UnsupportedOperationException("Success.failed"))
 
     /**
      * Applies the given partial function to the value from this `Ok` or returns
      * this if this is a `Failure`.
      */
     def collect[U](pf: PartialFunction[T, U]): Try[U] = result match {
-      case Err(exception) => result.asInstanceOf[Try[U]]
+      case Err(exception) => Err(exception)
       case Ok(value)      =>
-        // val marker = Statics.pfMarker
         try
-          if pf.isDefinedAt(value)
-          then Ok(pf(value))
-          else
-            Err(
-              new NoSuchElementException(
-                "Partial function not defined for " + value
-              )
-            )
+          pf.lift(value) match
+            case Some(v) => Ok(v)
+            case None => Err(new NoSuchElementException("Partial function not defined for " + value))
         catch case NonFatal(e) => Err(e)
     }
 
@@ -134,7 +117,7 @@ object Try:
      *   `foreach`, and `withFilter` operations. All these operations apply to
      *   those elements of this Try which satisfy the predicate `p`.
      */
-    inline final def withFilter(pred: T => Boolean): WithFilter[T] =
+    def withFilter(pred: T => Boolean): WithFilter[T]^{pred} =
       WithFilter(result, pred)
 
     // /**
@@ -201,7 +184,7 @@ end Try
  * collection" contract even though it seems unlikely to matter much in a
  * collection with max size 1.
  */
-private final class WithFilter[T](res: Try[T], p: T => Boolean) {
+final class WithFilter[T] private[data] (res: Try[T], p: T => Boolean) {
   import Result.*
   import Try.*
 
@@ -211,31 +194,37 @@ private final class WithFilter[T](res: Try[T], p: T => Boolean) {
 
   def foreach[U](f: T => U): Unit = res.filter(p).foreach(f)
 
-  // def withFilter(res: Try[T], q: T => Boolean): WithFilter[T] =
-  //   new WithFilter(res, x => (p(x) && q(x)))
+  def withFilter(q: T => Boolean): WithFilter[T]^{this, q} =
+    new WithFilter(res, x => p(x) && q(x))
 }
 
 opaque type SafeTry[+T, +E <: Exception] = Result[T, E]
 object SafeTry:
 
+  extension [T, E <: Exception](attempt: SafeTry[T, E])
+    def toResult: Result[T, E] = attempt
+
   /**
-   * Constructs a `SafeTry` using the by-name parameter as a result value.
+   * Evaluates `r` once. Only exceptions matching `E` become errors.
+   * Generic callers must forward `TypeTest[Exception, E]` from the call site.
+   * Treat unchecked type tests (E092) as errors to avoid matching an erased `E`.
    *
-   * The evaluation of `r` is attempted once.
-   *
-   * Any non-fatal exception is caught and results in a `Failure` that holds the
-   * exception.
-   *
-   * @param r
-   *   the result value to compute
-   * @return
-   *   the result of evaluating the value, as a `Ok` or `Failure`
+   * `Matchable` prevents a closure from hiding a local `CanThrow` by widening
+   * the result directly to `Any`. Widen the completed `SafeTry` instead.
    */
-  def apply[T, E <: Exception](r: => T throws E): SafeTry[T, E] =
+  def apply[T <: Matchable, E <: Exception](r: => T throws E)(using
+      matches: TypeTest[Exception, E]
+  ): SafeTry[T, E] =
     try
       val r1 = r
       Ok(r1)
-    catch case e: E => Err(e)
+    catch case ex: Exception =>
+      ex match
+        case matches(e) => Err(e)
+        case other =>
+          // A Java callback can throw an undeclared exception. Never label it E.
+          import scala.unsafeExceptions.canThrowAny
+          throw other
 
   def ok[T, E <: Exception](value: T): SafeTry[T, E] = Ok(value)
 

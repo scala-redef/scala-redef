@@ -9,6 +9,9 @@ build --worker_sandboxing
 
 common --enable_platform_specific_config
 
+# Xcode 27 adds SDKSettings.json to C dependencies outside Bazel's sandbox.
+build:macos --@@protobuf+//bazel/toolchains:prefer_prebuilt_protoc=true
+
 build --sandbox_tmpfs_path=/tmp
 
 test --test_output=errors
