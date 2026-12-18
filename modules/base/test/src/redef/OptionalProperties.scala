@@ -8,34 +8,25 @@ import redef.data.Optional.*
 object OptionalProperties extends Properties("Optional"):
   private val domain = List(false, true)
   private def pure(x: Boolean): Optional[Boolean] = Present(x)
-  private val values = Optional.empty[Boolean] :: domain.map(pure)
+  private val laws = new BooleanMonadProperties[Optional[Boolean]](
+    Optional.empty[Boolean] :: domain.map(pure), pure, _.map(_), _.flatMap(_)
+  )
+  include(laws.monad.all)
 
-  // Every Boolean function is determined by its two outputs.
-  private def functions[A](outputs: List[A]): List[Boolean => A] =
-    for
-      onFalse <- outputs
-      onTrue <- outputs
-    yield (x: Boolean) => if x then onTrue else onFalse
+  property("filters compose and conversion to Result commutes with map") = Prop:
+    laws.values.forall: m =>
+      laws.maps.forall: p =>
+        m.map(p).toResult == m.toResult.map(p) && laws.maps.forall: q =>
+          val both = (x: Boolean) => p(x) && q(x)
+          m.filter(p).filter(q) == m.filter(both) &&
+            m.collect { case x if p(x) => q(x) } == m.filter(p).map(q)
 
-  private val maps = functions(domain)
-  private val binds = functions(values)
-
-  property("functor identity") = Prop(values.forall(m => m.map(identity) == m))
-
-  property("functor composition") = Prop:
-    values.forall: m =>
-      maps.forall: f =>
-        maps.forall(g => m.map(f).map(g) == m.map(f.andThen(g)))
-
-  property("monad left identity") = Prop:
-    domain.forall(x => binds.forall(f => pure(x).flatMap(f) == f(x)))
-
-  property("monad right identity") = Prop(values.forall(m => m.flatMap(pure) == m))
-
-  property("monad associativity") = Prop:
-    values.forall: m =>
-      binds.forall: f =>
-        binds.forall(g => m.flatMap(f).flatMap(g) == m.flatMap(x => f(x).flatMap(g)))
+  property("zip agrees with bind and orElse has an empty identity and associates") = Prop:
+    val empty = Optional.empty[Boolean]
+    laws.values.forall: a =>
+      a.orElse(empty) == a && empty.orElse(a) == a && laws.values.forall: b =>
+        a.zip(b) == a.flatMap(x => b.map(y => (x, y))) && laws.values.forall: c =>
+          a.orElse(b).orElse(c) == a.orElse(b.orElse(c))
 
   private def optional[A](ref: Option[A]): Optional[A] = ref match
     case Some(x) => Present(x)
@@ -57,9 +48,10 @@ object OptionalProperties extends Properties("Optional"):
   property("transformations agree with Option") = forAll:
     (ref: Option[Int], f: Int => String, p: Int => Boolean) =>
       val m = optional(ref)
-      val pf: PartialFunction[Int, String] = { case x if p(x) => f(x) }
+      val pf: PartialFunction[Int, String]^{p, f} = { case x if p(x) => f(x) }
+      val select = (x: Int) => Optional.when(p(x))(f(x))
       m.map(f) == optional(ref.map(f)) &&
-      m.flatMap(x => Optional.when(p(x))(f(x))) == optional(ref.flatMap(x => Option.when(p(x))(f(x)))) &&
+      m.flatMap(select) == optional(ref.flatMap(x => Option.when(p(x))(f(x)))) &&
       m.collect(pf) == optional(ref.collect(pf)) &&
       m.filter(p) == optional(ref.filter(p)) && m.filterNot(p) == optional(ref.filterNot(p)) &&
       m.exists(p) == ref.exists(p) && m.forall(p) == ref.forall(p)
@@ -97,11 +89,75 @@ object OptionalProperties extends Properties("Optional"):
     m.toResult == Ok(x) && m.toTry == Ok(x)
 
   property("only apply collapses a null payload") = Prop:
-    val wrapped: Optional[String] = Present[String](null)
+    val payload: String | Null = null
+    val wrapped: Optional[String | Null] = Present(payload)
     Optional[String](null).isEmpty && wrapped.isDefined && wrapped.contains(null) &&
-    wrapped.getOrElse("fallback") == null && Optional.when(true)(null: String) == wrapped &&
-    Optional(1).map(_ => null: String) == wrapped &&
-    Optional(1).collect { case 1 => null: String } == wrapped
+    wrapped.getOrElse("fallback") == null && Optional.when(true)(payload) == wrapped &&
+    Optional(1).map(_ => payload) == wrapped &&
+    Optional(1).collect { case 1 => payload } == wrapped
+
+  property("the extractor preserves the payload type and one layer at a time") = Prop:
+    def read[A](x: Optional[A]): Option[A] = x match
+      case Present(a) => Some(a)
+      case null       => None
+    val absent = Optional.empty[String]
+    val nested: Optional[Optional[String]] = Present(absent)
+    val widened: Any = nested
+    val outer: Optional[Any] = Present(widened)
+    read(absent).isEmpty && read(nested) == Some(absent) && nested.flatten.isEmpty &&
+    read(outer).contains(widened) && read(Present(null)) == Some(null) &&
+    read(Present(())) == Some(()) && 1.0 / Present(-0.0).value == Double.NegativeInfinity
+
+  property("widening preserves constructor depth, keys and product shape") = Prop:
+    val one: Optional[Any] = Present("x")
+    val two: Optional[Any] = Present(Present("x"))
+    val keys = Map[Any, Int]("x" -> 0, one -> 1, two -> 2)
+    val pair = (1, 2)
+    val p: Product = Present(pair)
+    keys.size == 3 && keys("x") == 0 && keys(Present("x")) == 1 &&
+    keys(Present(Present("x"))) == 2 && one.get != two.get &&
+    two.toString == "Present(Present(x))" && p.productArity == 1 &&
+    p.productElementName(0) == "value" && p.productElement(0) == pair
+
+  property("Present reflects equality and preserves distinct nullable layers") = Prop:
+    val xs = List[Any](null, "x", Present(null), Present("x"), Present(Present(null)))
+    val ms: List[Optional[Any]] = Optional.empty[Any] :: xs.map(Present(_))
+    ms.toSet.size == xs.size + 1 && ms.forall(m => m.flatMap(x => Present(x)) == m) &&
+    xs.forall: a =>
+      xs.forall: b =>
+        val x = Present(a)
+        val y = Present(b)
+        (x == y) == (a == b) && (x != y || x.## == y.##)
+
+  property("floating point keys preserve identity and distinguish signed zeros") = Prop:
+    val nan: Optional[Double] = Present(Double.NaN)
+    val pos: Optional[Double] = Present(0.0)
+    val neg: Optional[Double] = Present(-0.0)
+    val keys = Set(nan, pos, neg)
+    nan == nan.map(identity) && nan == nan.flatMap(x => Present(x)) &&
+    nan.contains(Double.NaN) && nan.## == Present(Double.NaN).## &&
+    pos != neg && !pos.contains(-0.0) && keys.size == 3 && keys.contains(Present(Double.NaN)) &&
+    pos.map(_ => -0.0) == neg && neg.map(_ => 0.0) == pos &&
+    Present(Float.NaN) == Present(Float.NaN) && Present(0.0f) != Present(-0.0f)
+
+  property("specialized Boolean construction agrees with generic products") = Prop:
+    domain.forall: b =>
+      val p = Optional(b)
+      val generic = Optional[Boolean](b)
+      (p eq Present(b)) && p == generic && p.## == generic.## &&
+      p.productElement(0) == b && p.copy(value = !b) == Present(!b)
+
+  property("integer folds observe every boundary and evaluate arguments once") = Prop:
+    val inputs = List(Int.MinValue, -1, 0, 1, Int.MaxValue).map(Optional(_)) :+ Optional.empty[Int]
+    inputs.forall: m =>
+      var factories, calls, defaults = 0
+      def make(): Int => Long =
+        factories += 1
+        x => { calls += 1; x.toLong * 2 }
+      val result = m.fold({ defaults += 1; -3L })(make())
+      factories == 1 && (m match
+        case Present(n) => result == n.toLong + n && calls == 1 && defaults == 0
+        case null       => result == -3L && calls == 0 && defaults == 1)
 
   property("by-name branches run exactly once when selected") = Prop:
     domain.forall: select =>

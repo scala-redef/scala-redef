@@ -1,9 +1,9 @@
 load("@rules_java//java:java_test.bzl", "java_test")
 load("@rules_scala//scala:scala.bzl", "scala_library")
+load("//:scalacopts.bzl", "CHECKED_LANGUAGE")
 
-TEST_SCALACOPTS = [
+TEST_SCALACOPTS = CHECKED_LANGUAGE + [
     "-experimental",
-    "-source:future",
     "-Wconf:id=E092:error,id=E165:error",
 ]
 
@@ -13,19 +13,8 @@ scala_library(
         "src/**/*.scala",
         "src-jvm/**/*.scala",
     ]),
-    scalacopts = [
-        "-language:experimental.namedTypeArguments",
-        "-language:experimental.genericNumberLiterals",
-        "-language:experimental.erasedDefinitions",
-        "-language:experimental.saferExceptions",
-        "-language:experimental.pureFunctions",
-        "-language:experimental.captureChecking",
-        "-language:experimental.into",
-        "-language:experimental.modularity",
-        "-experimental",
-        "-Yexplicit-nulls",
+    scalacopts = CHECKED_LANGUAGE + [
         "-Wconf:id=E092:error",
-        "-Wsafe-init",
         "-explain-cyclic",
     ],
     visibility = ["//visibility:public"],
@@ -34,7 +23,12 @@ scala_library(
 scala_library(
     name = "utest_suite",
     testonly = True,
-    srcs = ["test/src/redef/ResultSuite.scala"],
+    srcs = [
+        "test/src/redef/ResultCapture.scala",
+        "test/src/redef/ResultControlSuite.scala",
+        "test/src/redef/ResultSuite.scala",
+        "test/src/redef/ResultValuesSuite.scala",
+    ],
     scalacopts = TEST_SCALACOPTS,
     deps = [
         ":redef",
@@ -59,6 +53,7 @@ scala_library(
     deps = [
         ":redef",
         "@maven//:org_scalacheck_scalacheck_3",
+        "@maven//:org_typelevel_discipline_core_3",
     ],
 )
 

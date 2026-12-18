@@ -1,0 +1,13 @@
+"""Language checks shared by Scala libraries and tests."""
+
+CHECKED_LANGUAGE = [
+    "-source:future",
+    "-preview",
+    "-Wsafe-init",
+    "-Yexplicit-nulls",
+    "-language:experimental.captureChecking",
+    "-language:experimental.erasedDefinitions",
+    "-language:experimental.pureFunctions",
+    "-language:experimental.modularity",
+    "-language:experimental.inlineTraits",
+]
