@@ -1,15 +1,40 @@
 package redef.data
 
-import scala.{CanEqual, CanThrow}
+import java.util.Objects
+import scala.CanEqual
+import scala.annotation.experimental
 import scala.collection.Iterable
 import scala.collection.immutable.{List, Nil}
 
-import scala.language.implicitConversions
-import scala.language.experimental.saferExceptions
+private[data] def samePayload(x: Any, y: Any): Boolean =
+  Objects.equals(x.asInstanceOf[AnyRef | Null], y.asInstanceOf[AnyRef | Null])
 
-case class Present[+A](value: A) extends AnyVal
+/** A distinct product even after widening the payload or the optional to Any. */
+final case class Present[+A](value: A):
+  // Boxed equality is reflexive for NaN and distinguishes the two zeros.
+  override def equals(other: Any): Boolean = other.asInstanceOf[Matchable] match
+    case that: Present[?] => samePayload(value, that.value)
+    case _                => false
 
-opaque type Optional[+A] >: (Present[A] | Null) = Present[A] | Null
+  override def hashCode(): Int = 31 + Objects.hashCode(value.asInstanceOf[AnyRef | Null])
+
+/** Null is empty. Use Present to store a null payload without losing a layer. */
+type Optional[+A] = Present[A] | Null
+
+object Present:
+  private val presentNull = new Present[Null](null)
+  private val yes = new Present(true)
+  private val no = new Present(false)
+
+  def apply(value: Boolean): Present[Boolean] = if value then yes else no
+
+  def apply[A](value: A): Present[A] =
+    // The cached immutable product contains exactly the supplied value.
+    if value == null then presentNull.asInstanceOf[Present[A]]
+    else new Present(value)
+
+  // A transparent union looks up extensions on its alternatives.
+  export Optional.{apply as _, empty as _, when as _, unless as _, option2Iterable as _, given, *}
 
 object Optional:
 
@@ -64,11 +89,9 @@ object Optional:
      * @throws NoSuchElementException
      *   if the option is empty.
      */
-    def get: A throws NoSuchElementException =
-      self match {
-        case Present(x) => x
-        case null       => throw new NoSuchElementException("Null.get")
-      }
+    def get: A = self match
+      case null => throw new NoSuchElementException("Null.get")
+      case p    => p.value
 
     /**
      * Returns the option's value if the option is nonempty, otherwise return
@@ -87,7 +110,9 @@ object Optional:
      *   the default expression.
      */
     final inline def getOrElse[B >: A](default: => B): B =
-      if isEmpty then default else self.get
+      self match
+        case null => default
+        case p    => p.value
 
     /**
      * Returns the option's value if it is nonempty, or `null` if it is empty.
@@ -111,7 +136,7 @@ object Optional:
      * val textField = new JComponent(initialText.orNull, 20)
      * ```
      */
-    final inline def orNull[A1 >: A](implicit ev: Null <:< A1): A1 =
+    final inline def orNull[A1 >: A](using ev: Null <:< A1): A1 =
       self.getOrElse(ev(null))
 
     /**
@@ -138,8 +163,16 @@ object Optional:
      * @see
      *   foreach
      */
-    final inline def map[B](f: A => B): Optional[B] =
-      if isEmpty then null else Present(f(self.get))
+    // Keep the reference comparison generic: inlining reboxes primitive inputs and outputs.
+    final def map[B](f: A => B): Optional[B] =
+      self match
+        case null => null
+        case p =>
+          val before = p.value
+          val after = f(before)
+          // Equality alone would discard distinct but equal replacements.
+          if before.asInstanceOf[AnyRef] eq after.asInstanceOf[AnyRef] then p.asInstanceOf[Present[B]]
+          else Present(after)
 
     /**
      * Returns the result of applying $f to this $option's value if the $option
@@ -166,7 +199,9 @@ object Optional:
      *   the function to apply if nonempty.
      */
     final inline def fold[B](ifEmpty: => B)(f: A => B): B =
-      if isEmpty then ifEmpty else f(self.get)
+      self match
+        case null => ifEmpty
+        case p    => f(p.value)
 
     /**
      * Returns the result of applying $f to this $option's value if this $option
@@ -191,7 +226,9 @@ object Optional:
      *   foreach
      */
     final inline def flatMap[B](f: A => Optional[B]): Optional[B] =
-      if isEmpty then null else f(self.get)
+      self match
+        case null => null
+        case p    => f(p.value)
 
     /**
      * Returns the nested $option value if it is nonempty. Otherwise, return
@@ -217,7 +254,7 @@ object Optional:
      * @see
      *   flatMap
      */
-    def flatten[B](implicit ev: A <:< Optional[B]): Optional[B] =
+    def flatten[B](using ev: A <:< Optional[B]): Optional[B] =
       if isEmpty then null else ev(self.get)
 
     /**
@@ -304,11 +341,11 @@ object Optional:
      * @param elem
      *   the element to test.
      * @return
-     *   `true` if the option has an element that is equal (as determined by
-     *   `==`) to `elem`, `false` otherwise.
+     *   `true` if the option has an element equal to `elem` under the same
+     *   null-safe boxed equality as `Present`, `false` otherwise.
      */
     final def contains[A1 >: A](elem: A1): Boolean =
-      !isEmpty && self.get == elem
+      !isEmpty && samePayload(self.get, elem)
 
     /**
      * Returns true if this option is nonempty **and** the predicate $p returns
@@ -369,7 +406,7 @@ object Optional:
      *   flatMap
      */
     final inline def foreach[U](f: A => U): Unit =
-      if (!isEmpty) f(self.get)
+      if !isEmpty then f(self.get)
 
     /**
      * Returns a $some containing the result of applying `pf` to this $option's
@@ -395,7 +432,7 @@ object Optional:
      *   the result of applying `pf` to this $option's value (if possible), or
      *   $null.
      */
-    final inline def collect[B](pf: PartialFunction[A, B]): Optional[B] =
+    final inline def collect[B](pf: PartialFunction[A, B]^): Optional[B] =
       if isEmpty then null
       else
         pf.lift(self.get) match
@@ -545,31 +582,37 @@ object Optional:
       then Err(())
       else Ok(self.get)
 
+    /** Empty creates a fresh exception, so this conversion does not commute
+     * with `map` under result equality. Use `toResult` for a stable error.
+     */
+    @experimental
     def toTry: Try[A] =
       if isEmpty
       then Err(new NoSuchElementException("null.get"))
       else Ok(self.get)
 
-  given [A, B](using ce: CanEqual[A, B]): CanEqual[Optional[A], Optional[B]] =
+  given [A, B] => CanEqual[A, B] => CanEqual[Optional[A], Optional[B]] =
     CanEqual.derived
 
-  /** An implicit conversion that converts an option to an iterable value. */
-  implicit def option2Iterable[A](xo: Optional[A]): Iterable[A] =
-    xo.toList
+  /** Keep conversion explicit so Iterable.map cannot shadow Optional.map. */
+  def option2Iterable[A](xo: Optional[A]): Iterable[A] = xo.toList
+
+  def apply(x: Boolean): Present[Boolean] = Present(x)
 
   /** Creates `Present(x)` if `x` is not null, and null otherwise. */
-  inline def apply[A](x: A | Null): Optional[A] =
-    if x == null then null else Present(x)
+  // Keep the erased argument: inlining can box an Int for each use of x.
+  def apply[A](x: A | Null): Optional[A] =
+    if x == null then null else new Present(x)
 
   /** Returns the empty optional. */
   inline def empty[A]: Optional[A] = null
 
   /** Evaluates and wraps `a` only when `cond` is true. */
   inline def when[A](cond: Boolean)(a: => A): Optional[A] =
-    if cond then Present(a) else null
+    if cond then Present[A](a) else null
 
   /** Evaluates and wraps `a` only when `cond` is false. */
   inline def unless[A](cond: Boolean)(a: => A): Optional[A] =
-    when(!cond)(a)
+    when[A](!cond)(a)
 
 end Optional
