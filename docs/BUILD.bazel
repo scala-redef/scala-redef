@@ -16,6 +16,7 @@ scaladoc_site(
         "src/glossary.md",
         "src/maybe-optional-option.md",
         "src/open-questions.md",
+        "src/product-equality.md",
         "src/why.md",
     ],
     project_name = "redef",
@@ -23,8 +24,8 @@ scaladoc_site(
     sidebar = "src/sidebar.yml",
     visibility = ["//visibility:public"],
     deps = [
-        "//modules/redef",
-        "//modules/redef-tls",
+        "//modules/base:redef",
+        "//modules/tls:redef-tls",
     ],
 )
 
