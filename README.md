@@ -1,6 +1,6 @@
 # redef
 
-Improved `predef` modules for Scala 3
+Improved `Predef` modules for Scala 3
 
 ## Motivation
 
@@ -46,6 +46,7 @@ is necessary. Capture checking alone does not enable experimental APIs.
 
 ## Principles
 
-- In stable algebraic APIs, prefer errors with value semantics so that equivalent
-  failures compare equal. Use exception objects primarily at boundaries where
-  `redef` interacts with external runtimes or libraries that throw exceptions.
+- TASTy-first API design: `redef` treats Scala 3 TASTy (not raw JVM bytecode) as its primary distribution and optimization contract.
+  - Optional JVM bytecode optimization (`-opt` / `-opt-inline`): For JVM applications that also want bytecode-level inlining of non-`inline` methods, downstream builds can opt in `-opt` and `-opt-inline:redef.modules` (e.g., `-opt-inline:redef.data.**`).
+  - `redef` does not require `-opt-inline` by default because TASTy `inline` already handles the primary hot paths cleanly across all three backends.
+- Value-semantic errors: In stable algebraic APIs, prefer errors with value semantics so that equivalent failures compare equal. Use exception objects primarily at boundaries where `redef` interacts with external runtimes or libraries that throw exceptions.
