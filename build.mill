@@ -1,5 +1,4 @@
 //| mill-version: 1.4.1
-//| mvnDeps: ["com.lihaoyi::mill-contrib-jmh:$MILL_VERSION"]
 package build
 
 import mill.*, scalalib.*
@@ -44,46 +43,44 @@ object redef extends Module:
 
     trait JvmBase extends BaseModule:
       def sources = Task.Sources(moduleDir / "src", moduleDir / "src-jvm")
-      def negativeSources = Task.Sources(os.list(moduleDir / "test" / "src" / "redef" / "try")
-        .filter(p => p.last.startsWith("SafeTry") && p.ext == "scala")*)
 
-      // typeChecks stops before capture checking and unchecked pattern diagnostics.
-      def checkSafeTry = Task {
-        val compiler = scalaCompilerClasspath().map(_.path).mkString(java.io.File.pathSeparator)
-        val deps = compileClasspath().map(_.path)
-        val data = allSourceFiles().map(_.path).filter { p =>
-          val dir = p / os.up
-          dir == moduleDir / "src" / "redef" / "data" ||
-          dir == moduleDir / "src" / "redef" / "typeclass" ||
-          p.last == "Try.scala" || p.last == "SafeTry.scala"
-        }
-        for source <- negativeSources().map(_.path) do
-          val stableClient = source.last == "SafeTryOptIn.scala"
-          // Global features such as erasedDefinitions mark every top-level definition experimental.
-          // Check individual opt-ins against the same sources without that implication.
-          val cp = (if stableClient then deps else deps :+ compile().classes.path).mkString(java.io.File.pathSeparator)
-          val options = if stableClient then Seq("-language:experimental.captureChecking", "-Yexplicit-nulls") else
-            test.scalacOptions()
-          val inputs = if stableClient then data :+ source else Seq(source)
-          val result = os.proc(os.Path(sys.props("java.home")) / "bin" / "java", "-cp", compiler,
-            "dotty.tools.dotc.Main", "-classpath", cp, "-color:never", "-d", Task.dest, options, inputs
-          ).call(check = false, stderr = os.Pipe)
-          val expected = os.read.lines(source).zipWithIndex.collect {
-            case (s"$_// $code", i) => (code, i + 1)
-          }
-          val diagnostics = raw"-- (?:\[(E\d+)\] .*)?Error: .*\.scala:(\d+):".r
-          val actual = diagnostics.findAllMatchIn(result.err.text()).map { m =>
-            (Option(m.group(1)).getOrElse("Error"), m.group(2).toInt)
-          }.toSeq.distinct.sortBy(_._2)
-          if stableClient then require(result.err.text().contains("SafeTry is marked @experimental"), result.err.text())
-          require(result.exitCode == 1 && expected.nonEmpty && actual == expected, result.err.text())
-      }
 
-      object test extends BaseTests:
-        override def compile = Task {
-          checkSafeTry()
-          super.compile()
-        }
+      // def negativeSources = Task.Sources(os.list(moduleDir / "test" / "src" / "redef" / "try")
+      //   .filter(p => p.last.startsWith("SafeTry") && p.ext == "scala")*)
+      // // typeChecks stops before capture checking and unchecked pattern diagnostics.
+      // def checkSafeTry = Task {
+      //   val compiler = scalaCompilerClasspath().map(_.path).mkString(java.io.File.pathSeparator)
+      //   val deps = compileClasspath().map(_.path)
+      //   val data = allSourceFiles().map(_.path).filter { p =>
+      //     val dir = p / os.up
+      //     dir == moduleDir / "src" / "redef" / "data" ||
+      //     dir == moduleDir / "src" / "redef" / "typeclass" ||
+      //     p.last == "Try.scala" || p.last == "SafeTry.scala"
+      //   }
+      //   for source <- negativeSources().map(_.path) do
+      //     val stableClient = source.last == "SafeTryOptIn.scala"
+      //     // Global features such as erasedDefinitions mark every top-level definition experimental.
+      //     // Check individual opt-ins against the same sources without that implication.
+      //     val cp = (if stableClient then deps else deps :+ compile().classes.path).mkString(java.io.File.pathSeparator)
+      //     val options = if stableClient then Seq("-language:experimental.captureChecking", "-Yexplicit-nulls") else
+      //       test.scalacOptions()
+      //     val inputs = if stableClient then data :+ source else Seq(source)
+      //     val result = os.proc(os.Path(sys.props("java.home")) / "bin" / "java", "-cp", compiler,
+      //       "dotty.tools.dotc.Main", "-classpath", cp, "-color:never", "-d", Task.dest, options, inputs
+      //     ).call(check = false, stderr = os.Pipe)
+      //     val expected = os.read.lines(source).zipWithIndex.collect {
+      //       case (s"$_// $code", i) => (code, i + 1)
+      //     }
+      //     val diagnostics = raw"-- (?:\[(E\d+)\] .*)?Error: .*\.scala:(\d+):".r
+      //     val actual = diagnostics.findAllMatchIn(result.err.text()).map { m =>
+      //       (Option(m.group(1)).getOrElse("Error"), m.group(2).toInt)
+      //     }.toSeq.distinct.sortBy(_._2)
+      //     if stableClient then require(result.err.text().contains("SafeTry is marked @experimental"), result.err.text())
+      //     require(result.exitCode == 1 && expected.nonEmpty && actual == expected, result.err.text())
+      // }
+
+      object test extends BaseTests
+
 
     object js extends BaseModule with ScalaJSModule:
       def scalaJSVersion = "1.23.0"

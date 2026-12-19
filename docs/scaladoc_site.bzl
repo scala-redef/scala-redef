@@ -94,7 +94,7 @@ def _scaladoc_site_test_impl(ctx):
     site = ctx.file.site
     executable = ctx.actions.declare_file(ctx.label.name + ".sh")
     ctx.actions.write(
-        content = "#!/usr/bin/env bash\nset -euo pipefail\nsite=\"${TEST_SRCDIR}/${TEST_WORKSPACE}/%s\"\ntest -f \"${site}/index.html\"\ntest -f \"${site}/why.html\"\ntest -f \"${site}/api/index.html\"\ntest -f \"${site}/api/redef/data/Ok.html\"\ntest -f \"${site}/api/redef/tls/params/CipherSuite.html\"\n" % site.short_path,
+        content = "#!/usr/bin/env bash\nset -euo pipefail\nsite=\"${TEST_SRCDIR}/${TEST_WORKSPACE}/%s\"\ntest -f \"${site}/index.html\"\ntest -f \"${site}/why.html\"\ntest -f \"${site}/api/index.html\"\ntest -f \"${site}/api/redef/data/Result.html\"\ntest -f \"${site}/api/redef/data/Result\\$\\$Ok.html\"\ntest -f \"${site}/api/redef/tls/params/CipherSuite.html\"\n" % site.short_path,
         is_executable = True,
         output = executable,
     )

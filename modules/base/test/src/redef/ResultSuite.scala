@@ -70,21 +70,21 @@ object ResultSuite extends TestSuite:
         pure == Ok(2)
       )
 
-    test("traverseFailFast and sequenceFailFast leave the iterator after the first error"):
-      val first = Err("first")
-      val inputs = Iterator(1, 2, 3)
-      val result = Result.traverseFailFast(inputs)(n => if n == 2 then first else Ok(n))
-      assert(result eq first, inputs.next() == 3)
-      val rest = Iterator[Result[Int, String]](Ok(1), first, Err("last"))
-      val sequenced = Result.sequenceFailFast(rest)
-      assert(sequenced eq first, rest.next() == Err("last"))
-
-    test("traverseList visits each input once and preserves duplicate errors"):
+    test("traverseAll visits each input once, preserves shape, and keeps duplicate errors on sequences"):
       var calls = 0
-      val result = Result.traverseList(Iterator(1, -2, 3, -4, -2)): n =>
+      val iterResult = Result.traverseAll(Iterator(1, -2, 3, -4, -2)): n =>
         calls += 1
         if n < 0 then Err(n) else Ok(n)
-      assert(calls == 5, result == Err(List(-2, -4, -2)))
+      val vecResult: Result[Vector[Int], Vector[Int]] =
+        Result.traverseAll(Vector(1, -2, 3, -4, -2))(n => if n < 0 then Err(n) else Ok(n))
+      val setResult: Result[Set[Int], Set[Int]] =
+        Result.traverseAll(Set(1, -2, -4))(n => if n < 0 then Err(n) else Ok(n))
+      assert(
+        calls == 5,
+        iterResult == Err(List(-2, -4, -2)),
+        vecResult == Err(Vector(-2, -4, -2)),
+        setResult == Err(Set(-2, -4))
+      )
 
     test("accumulating traverse, product and ap combine errors with Semigroup"):
       import redef.base.typeclass.Semigroup.given
@@ -94,6 +94,36 @@ object ResultSuite extends TestSuite:
       assert(a.findOk(b) == Err(List("a", "b")))
       assert(a.findOk(Ok(1)) == Ok(1))
       assert(Result.sequence(List(a, Ok(2), b)) == Err(List("a", "b")))
+
+    test("traverse, sequence, and traverseAll preserve collection shapes for Seq, List, Vector, Set, ArraySeq, and LazyList"):
+      import redef.base.typeclass.Semigroup.given
+      import scala.collection.immutable.{ArraySeq, Seq}
+      val vec: Result[Vector[Int], List[String]] = Result.traverse(Vector(1, 2, 3))(n => Ok(n + 1))
+      val seq: Result[Seq[Int], List[String]] = Result.traverse(Seq(1, 2, 3))(n => Ok(n + 1))
+      val set: Result[Set[Int], List[String]] = Result.traverse(Set(1, 2))(n => Ok(n + 1))
+      val arr: Result[ArraySeq[Int], List[String]] =
+        Result.traverse(ArraySeq(1, 2, 3))(n => Ok(n + 1))
+      val lazyL: Result[LazyList[Int], List[String]] =
+        Result.traverse(LazyList(1, 2))(n => Ok(n + 1))
+      val seqVec: Result[Vector[Int], List[String]] =
+        Result.sequence(Vector(Result.ok[Int, List[String]](1), Ok(2)))
+      val allVecOk: Result[Vector[Int], Vector[String]] =
+        Result.traverseAll(Vector(1, 2))(n => Ok(n * 2))
+      val allVecErr: Result[Vector[Int], Vector[String]] =
+        Result.traverseAll(Vector(1, -2, -3))(n => if n < 0 then Err(s"bad:$n") else Ok(n))
+      val allSeqErr: Result[Seq[Int], Seq[String]] =
+        Result.traverseAll(Seq(-1, 2, -3))(n => if n < 0 then Err(s"bad:$n") else Ok(n))
+      assert(
+        vec == Ok(Vector(2, 3, 4)),
+        seq == Ok(Seq(2, 3, 4)),
+        set == Ok(Set(2, 3)),
+        arr == Ok(ArraySeq(2, 3, 4)),
+        lazyL == Ok(LazyList(2, 3)),
+        seqVec == Ok(Vector(1, 2)),
+        allVecOk == Ok(Vector(2, 4)),
+        allVecErr == Err(Vector("bad:-2", "bad:-3")),
+        allSeqErr == Err(Seq("bad:-1", "bad:-3"))
+      )
 
     test("direct style fail-fast with Result { a.ok + b.ok } without extra imports"):
       val a: Result[Int, String] = Result.ok(20)
@@ -109,8 +139,8 @@ object ResultSuite extends TestSuite:
       import redef.base.typeclass.Semigroup.given
       val okA: Result[Int, List[String]] = Result.ok(20)
       val okB: Result[Int, List[String]] = Result.ok(22)
-      val errA: Result[Int, List[String]] = Result.errList("bad a")
-      val errB: Result[Int, List[String]] = Result.errList("bad b")
+      val errA: Result[Int, List[String]] = Result.err(List("bad a"))
+      val errB: Result[Int, List[String]] = Result.err(List("bad b"))
 
       val sum: Result[Int, List[String]] = Result.accumulate:
         val x = okA.acc
@@ -126,13 +156,34 @@ object ResultSuite extends TestSuite:
         x.ok + y.ok
       assert(both == Err(List("bad a", "bad b")))
 
+      // Explicit `.accErr` lifts bare errors via Factory into List / Vector / Set, while `record` / `ensure` take exact `E`.
       val mixed: Result[String, List[String]] = Result.accumulate:
-        val a = (Result.err("e1"): Result[Int, String]).accList
-        val b = (Result.ok(10): Result[Int, String]).accList
-        val c = (Result.err("e2"): Result[Int, String]).accList
+        val a = (Result.err("e1"): Result[Int, String]).accErr
+        val b = (Result.ok(10): Result[Int, String]).accErr
+        val c = (Result.err("e2"): Result[Int, String]).accErr
         Result.accumulate.ensure(false, List("e3"))
         s"${a.ok}-${b.ok}-${c.ok}"
       assert(mixed == Err(List("e1", "e2", "e3")))
+
+      val vecLifted: Result[Int, Vector[String]] = Result.accumulate:
+        val a = (Result.err("v1"): Result[Int, String]).accErr
+        val b = (Result.err(Vector("v2", "v3")): Result[Int, Vector[String]]).acc
+        Result.accumulate.record(Vector("v4"))
+        a.ok + b.ok
+      assert(vecLifted == Err(Vector("v1", "v2", "v3", "v4")))
+
+      val setLifted: Result[Int, Set[String]] = Result.accumulate:
+        val a = (Result.err("s1"): Result[Int, String]).accErr
+        val b = (Result.err("s2"): Result[Int, String]).accErr
+        a.ok + b.ok
+      assert(setLifted == Err(Set("s1", "s2")))
+
+      // Explicit `toErr(factory)` works with any Factory including Vector, Set, ArraySeq, and Map.
+      val kv: Result[Int, (String, String)] = Result.err("age" -> "negative")
+      assert(
+        (Result.err("x"): Result[Int, String]).toErr(Vector) == Err(Vector("x")),
+        kv.toErr(Map) == Err(Map("age" -> "negative"))
+      )
 
       var reachedAfterCheckpoint = false
       val stopped: Result[Int, List[String]] = Result.accumulate:
@@ -158,26 +209,19 @@ object ResultSuite extends TestSuite:
           count
       def run(using c: Counter): Result[List[Int], List[String]] =
         val capIter: Iterator[Int]^{c} = Iterator.fill(3)(c.bump())
-        val traversed = Result.traverse[Int, Int, List[String]](capIter)(n => Ok(n))
+        val traversed = Result.traverse(capIter)(n => Result.ok[Int, List[String]](n))
         val capIter2: Iterator[Int]^{c} = Iterator.fill(2)(c.bump())
-        val listTraversed = Result.traverseList(capIter2)(n => Ok(n))
+        val allTraversed = Result.traverseAll(capIter2)(n => Ok(n))
         val capIter3: Iterator[Result[Int, List[String]]]^{c} =
           Iterator.fill(2)(Ok(c.bump()))
         val sequenced = Result.sequence(capIter3)
-        val capIter4: Iterator[Int]^{c} = Iterator.fill(2)(c.bump())
-        val fast = Result.traverseFailFast[Int, Int, List[String]](capIter4)(n => Ok(n))
-        val capIter5: Iterator[Result[Int, List[String]]]^{c} =
-          Iterator.fill(1)(Ok(c.bump()))
-        val fastSeq = Result.sequenceFailFast(capIter5)
         for
           a <- traversed
-          b <- listTraversed
+          b <- allTraversed
           d <- sequenced
-          e <- fast
-          f <- fastSeq
-        yield a ++ b ++ d ++ e ++ f
+        yield a ++ b ++ d
       val counter = new Counter
-      assert(run(using counter) == Ok((1 to 10).toList), counter.count == 10)
+      assert(run(using counter) == Ok((1 to 7).toList), counter.count == 7)
 
     test("Result conforms directly to IterableOnce[T] and preserves LUB in heterogeneous lists"):
       val ok: Result[Int, String] = Result.ok(7)

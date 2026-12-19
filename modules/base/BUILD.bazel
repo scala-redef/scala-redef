@@ -9,10 +9,7 @@ TEST_SCALACOPTS = CHECKED_LANGUAGE + [
 
 scala_library(
     name = "redef",
-    srcs = glob([
-        "src/**/*.scala",
-        "src-jvm/**/*.scala",
-    ]),
+    srcs = glob(["src/**/*.scala"]),
     scalacopts = CHECKED_LANGUAGE + [
         "-Wconf:id=E092:error",
         "-explain-cyclic",

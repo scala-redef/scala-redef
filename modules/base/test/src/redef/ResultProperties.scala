@@ -35,11 +35,14 @@ object ResultProperties extends Properties("Result"):
         ff.ap(Ok((fn: Int -> Int) => fn(3)))
       val apComp = a.ap(fg.ap(ff.map(compose))) == a.ap(fg).ap(ff)
 
-      // Product associativity and coherence with ap
+      // Product associativity and coherence with ap & map2
       val prodAssoc =
         a.product(b).product(c).map { case ((x, y), z) => (x, (y, z)) } == a.product(b.product(c))
       val prodCoherent = a.product(b) == b.ap(a.map(x => y => (x, y)))
-      apId && apHom && apInter && apComp && prodAssoc && prodCoherent
+      val map2Coherent =
+        a.map2(b)(_ + _) == a.product(b).map((x, y) => x + y) &&
+        Result.map2(a, b)(_ + _) == a.map2(b)(_ + _)
+      apId && apHom && apInter && apComp && prodAssoc && prodCoherent && map2Coherent
 
   property("combine and findOk satisfy Semigroup / SemigroupK associativity") = forAll:
     (a: Result[String, List[Int]], b: Result[String, List[Int]], c: Result[String, List[Int]]) =>
@@ -85,40 +88,101 @@ object ResultProperties extends Properties("Result"):
       val expected: Either[String | Boolean | Byte, String] = a.flatMap(f).flatMap(g)
       left.toEither == expected && right.toEither == expected
 
-  property("zip accumulates like traverseList while and stops at the first error") =
+  property("zip and product accumulate like traverseAll") =
     values.forall: a =>
       values.forall: b =>
         val pair = List(a, b)
-        a.zip(b).map((x, y) => List(x, y)) == Result.traverseList(pair)(identity) &&
-        a.toErrList.product(b.toErrList).map((x, y) => List(x, y)) == Result.traverseList(pair)(
-          identity
-        ) &&
-        a.and(b).map((x, y) => List(x, y)) == Result.sequenceFailFast(pair)
+        a.zip(b).map((x, y) => List(x, y)) == Result.traverseAll(pair)(identity) &&
+        a.toErr(List).product(b.toErr(List)).map((x, y) => List(x, y)) == Result.traverseAll(
+          pair
+        )(identity) &&
+        a.toErr(List).map2(b.toErr(List))((x, y) => List(x, y)) == Result.traverseAll(
+          pair
+        )(identity)
 
-  property("accumulating traverse preserves ordered errors across chunk boundaries") = forAll:
-    (xs: List[Int], ys: List[Int]) =>
-      def run(ns: List[Int]) =
-        Result.traverse(ns)(n => if n < 0 then Result.errList(n) else Ok(n))
-      val combined = (run(xs), run(ys)) match
-        case (Ok(a), Ok(b))   => Ok(a ++ b)
-        case (Err(a), Err(b)) => Err(a ++ b)
-        case (Err(a), _)      => Err(a)
-        case (_, Err(b))      => Err(b)
-      run(xs ++ ys) == combined &&
-      run(xs) == Result.traverseList(xs)(n => if n < 0 then Err(n) else Ok(n))
+  property("accumulating traverse and traverseAll satisfy identity, chunk homomorphism, and naturality") =
+    forAll: (xs: List[Int], ys: List[Int]) =>
+      def classify(n: Int): Result[Int, Int] = if n < 0 then Err(n) else Ok(n + 1)
+      def classifyList(n: Int): Result[Int, List[Int]] =
+        if n < 0 then Err(List(n)) else Ok(n + 1)
+      def classifyVec(n: Int): Result[Int, Vector[Int]] =
+        if n < 0 then Err(Vector(n)) else Ok(n + 1)
 
-  property("collection operations agree with ordered partitions") = forAll: (xs: List[Int]) =>
-    def classify(n: Int): Result[Int, Int] = if n < 0 then Err(n) else Ok(n + 1)
-    def classifyList(n: Int): Result[Int, List[Int]] = if n < 0 then Err(List(n)) else Ok(n + 1)
-    val errors = xs.filter(_ < 0)
-    val successes = Ok(xs.map(_ + 1))
-    val first = errors.headOption.fold[Result[List[Int], Int]](successes)(Err(_))
-    val all = if errors.isEmpty then successes else Err(errors)
-    Result.traverseFailFast(xs.iterator)(classify) == first &&
-    Result.sequenceFailFast(xs.map(classify)) == first &&
-    Result.traverse(xs.iterator)(classifyList) == all &&
-    Result.sequence(xs.map(classifyList)) == all &&
-    Result.traverseList(xs.iterator)(classify) == all
+      val vxs = xs.toVector
+      val vys = ys.toVector
+
+      // Identity law on List, Vector, Seq, Set, ArraySeq (and empty collections)
+      val idLaw =
+        Result.traverse(xs)(n => Result.ok[Int, List[Int]](n)) == Ok(xs) &&
+        Result.traverse(vxs)(n => Result.ok[Int, Vector[Int]](n)) == Ok(vxs) &&
+        Result.traverseAll(xs)(n => Result.ok[Int, Int](n)) == Ok(xs) &&
+        Result.traverseAll(vxs)(n => Result.ok[Int, Int](n)) == Ok(vxs) &&
+        Result.traverseAll(xs.toSet)(n => Result.ok[Int, Int](n)) == Ok(xs.toSet) &&
+        Result.traverseAll(scala.collection.immutable.ArraySeq.from(xs))(n => Result.ok[Int, Int](n)) ==
+          Ok(scala.collection.immutable.ArraySeq.from(xs)) &&
+        Result.traverse(List.empty[Int])(classifyList) == Ok(Nil) &&
+        Result.traverseAll(Vector.empty[Int])(classify) == Ok(Vector.empty)
+
+      // Chunk homomorphism on List and Vector
+      def combineList(a: Result[List[Int], List[Int]], b: Result[List[Int], List[Int]]) =
+        (a, b) match
+          case (Ok(l), Ok(r))   => Ok(l ++ r)
+          case (Err(l), Err(r)) => Err(l ++ r)
+          case (Err(l), _)      => Err(l)
+          case (_, Err(r))      => Err(r)
+
+      def combineVec(a: Result[Vector[Int], Vector[Int]], b: Result[Vector[Int], Vector[Int]]) =
+        (a, b) match
+          case (Ok(l), Ok(r))   => Ok(l ++ r)
+          case (Err(l), Err(r)) => Err(l ++ r)
+          case (Err(l), _)      => Err(l)
+          case (_, Err(r))      => Err(r)
+
+      val listHom =
+        Result.traverse(xs ++ ys)(classifyList) ==
+          combineList(Result.traverse(xs)(classifyList), Result.traverse(ys)(classifyList)) &&
+        Result.traverseAll(xs ++ ys)(classify) ==
+          combineList(Result.traverseAll(xs)(classify), Result.traverseAll(ys)(classify)) &&
+        Result.traverse(xs)(classifyList) == Result.traverseAll(xs)(classify)
+
+      val vecHom =
+        Result.traverse(vxs ++ vys)(classifyVec) ==
+          combineVec(Result.traverse(vxs)(classifyVec), Result.traverse(vys)(classifyVec)) &&
+        Result.traverseAll(vxs ++ vys)(classify) ==
+          combineVec(Result.traverseAll(vxs)(classify), Result.traverseAll(vys)(classify)) &&
+        Result.traverse(vxs)(classifyVec) == Result.traverseAll(vxs)(classify)
+
+      // Naturality under bimap
+      val g: Int => Int = _ * 3
+      val h: Int => String = _.toString
+      val natLaw =
+        Result.traverseAll(vxs)(classify).bimap(_.map(g), _.map(h)) ==
+          Result.traverseAll(vxs)(n => classify(n).bimap(g, h))
+
+      // Sequence coherence on List and Vector
+      val seqLaw =
+        Result.sequence(xs.map(classifyList)) == Result.traverse(xs)(classifyList) &&
+        Result.sequence(vxs.map(classifyVec)) == Result.traverse(vxs)(classifyVec)
+
+      idLaw && listHom && vecHom && natLaw && seqLaw
+
+  property("collection operations agree with ordered partitions across error counts (0, 1, 2, 3+)") =
+    forAll: (xs: List[Int]) =>
+      def classify(n: Int): Result[Int, Int] = if n < 0 then Err(n) else Ok(n + 1)
+      def classifyList(n: Int): Result[Int, List[Int]] = if n < 0 then Err(List(n)) else Ok(n + 1)
+      def classifyStr(n: Int): Result[Int, String] = if n < 0 then Err(s"$n;") else Ok(n + 1)
+      val errors = xs.filter(_ < 0)
+      val successes = Ok(xs.map(_ + 1))
+      val allList = if errors.isEmpty then successes else Err(errors)
+      val allVec =
+        if errors.isEmpty then Ok(xs.map(_ + 1).toVector) else Err(errors.toVector)
+      val allStr =
+        if errors.isEmpty then successes else Err(errors.map(n => s"$n;").mkString)
+      Result.traverse(xs.iterator)(classifyList) == allList &&
+      Result.sequence(xs.map(classifyList)) == allList &&
+      Result.traverseAll(xs.iterator)(classify) == allList &&
+      Result.traverseAll(xs.toVector)(classify) == allVec &&
+      Result.traverse(xs)(classifyStr) == allStr
 
   property("lifted equivalence preserves branches and obeys the equivalence laws") =
     given Equiv[String] = Equiv.by(_.length)
@@ -131,7 +195,7 @@ object ResultProperties extends Properties("Result"):
         same(x, y) == same(y, x) && samples.forall: z =>
           !same(x, y) || !same(y, z) || same(x, z)
 
-  property("Semigroup built-in instances satisfy associativity") = forAll:
+  property("Semigroup built-in instances satisfy associativity and Builder agrees with combine") = forAll:
     (
         xs: List[Int],
         ys: List[Int],
@@ -150,30 +214,44 @@ object ResultProperties extends Properties("Result"):
       val q1: Seq[Int] = xs
       val q2: Seq[Int] = ys
       val q3: Seq[Int] = zs
+      val listSg = Semigroup[List[Int]]
+      val strSg = Semigroup[String]
+      val vecSg = Semigroup[Vector[Int]]
+      val setSg = Semigroup[Set[Int]]
+      val seqSg = Semigroup[Seq[Int]]
       ((xs |+| ys) |+| zs) == (xs |+| (ys |+| zs)) &&
       ((v1 |+| v2) |+| v3) == (v1 |+| (v2 |+| v3)) &&
       ((q1 |+| q2) |+| q3) == (q1 |+| (q2 |+| q3)) &&
       ((s1 |+| s2) |+| s3) == (s1 |+| (s2 |+| s3)) &&
       ((a |+| b) |+| c) == (a |+| (b |+| c)) &&
       ((() |+| ()) |+| ()) == (() |+| (() |+| ())) &&
-      Semigroup.instance[Int](_ + _).combine(1, 2) == 3
+      listSg.combineAllOption(List(xs, ys, zs)) == Some(xs |+| ys |+| zs) &&
+      listSg.combineAllOption(Nil) == None &&
+      vecSg.combineAllOption(List(v1, v2, v3)) == Some(v1 |+| v2 |+| v3) &&
+      seqSg.combineAllOption(List(q1, q2, q3)) == Some(q1 |+| q2 |+| q3) &&
+      setSg.combineAllOption(List(a, b, c)) == Some(a |+| b |+| c) &&
+      strSg.combineAllOption(List(s1, s2, s3)) == Some(s1 |+| s2 |+| s3) &&
+      Semigroup.instance[Int](_ + _).combineAllOption(List(1, 2, 3)) == Some(6)
 
-  property("Naturality of toOption, errOption, toSeq, toErrList and toEither") = forAll:
+  property("Naturality of toOption, errOption, toSeq, toErr and toEither") = forAll:
     (ref: Either[String, Int], f: Int => Long, g: String => Int) =>
       val r: Result[Int, String] = Result.fromEither(ref)
       r.map(f).toOption == r.toOption.map(f) &&
       r.mapErr(g).errOption == r.errOption.map(g) &&
       r.map(f).toSeq == r.toSeq.map(f) &&
-      r.map(f).toErrList == r.toErrList.map(f) &&
+      r.map(f).toErr(List) == r.toErr(List).map(f) &&
+      r.map(f).toErr(Vector) == r.toErr(Vector).map(f) &&
+      r.map(f).toErr(Set) == r.toErr(Set).map(f) &&
       r.map(f).toEither == r.toEither.map(f) &&
       r.mapErr(g).toEither == r.toEither.left.map(g) &&
       r.swap.mapErr(f) == r.map(f).swap
 
-  property("Coproduct universal property for fold, getOrElse, valueOr, merge and transform") = forAll:
+  property("Coproduct universal property for fold, unfold, getOrElse, valueOr, merge and transform") = forAll:
     (ref: Either[String, Int], d: Int) =>
       val r: Result[Int, String] = Result.fromEither(ref)
       val same: Result[Int, Int] = r.mapErr(_.length)
       r.fold(Ok(_), Err(_)) == r &&
+      Result.unfold[Int, String, Int](x => x + 1, _.length)(r.ok) == r.fold(_ + 1, _.length) &&
       r.getOrElse(d) == r.fold(identity, _ => d) &&
       r.valueOr(_.length) == r.fold(identity, _.length) &&
       same.merge == same.fold(identity, identity) &&
@@ -284,6 +362,7 @@ object ResultProperties extends Properties("Result"):
       r.swap.toEither == ref.swap && r.swap.swap == r &&
       r.isOk == ref.isRight && r.isErr == ref.isLeft &&
       r.fold(_.toString, identity) == ref.fold(identity, _.toString) &&
+      Result.unfold[Int, String, Int](v => (v + 1) * 2, _.length)(r.ok) == r.fold(v => (v + 1) * 2, _.length) &&
       r.valueOr(_.length) == ref.fold(_.length, identity) &&
       r.foldLeft(10)(_ + _) == ref.fold(_ => 10, 10 + _) &&
       r.toOption == ref.toOption && r.errOption == ref.swap.toOption &&
