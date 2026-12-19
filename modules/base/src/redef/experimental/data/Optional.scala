@@ -1,0 +1,62 @@
+package redef.data.experimental
+
+import scala.annotation.experimental
+
+/** Share the success encoding without exposing a subtype relation to Result. */
+@experimental
+opaque type Present[+A] <: AnyRef = Result[A, Nothing]
+
+@experimental
+type Optional[+A] = Present[A] | Null
+
+@experimental
+object Present:
+  def apply[A](value: A): Present[A] = Ok(value)
+
+  // Accept the whole union so Scala infers A before narrowing the selector.
+  def unapply[A](m: Optional[A]): View[A] = new View(m)
+  final class View[+A] private[Present] (private val m: Optional[A]) extends AnyVal:
+    def isEmpty: Boolean = m == null
+    def get: A = Present.get(m)
+
+  extension [A](p: Present[A])
+    /** Total after matching null first under explicit nulls. */
+    def value: A = Result.Ok.unapply[A, Nothing](p).get
+
+  extension [A](m: Optional[A])
+    def isEmpty: Boolean = m == null
+    def isDefined: Boolean = m != null
+    def get: A = m match
+      case null => throw new NoSuchElementException("empty Optional")
+      case p    => p.value
+
+    def fold[B](ifEmpty: => B)(f: A => B): B = m match
+      case null => ifEmpty
+      case p    => f(p.value)
+
+    def map[B](f: A => B): Optional[B] = m match
+      case null => null
+      case p    => Present(f(p.value))
+
+    def flatMap[B](f: A => Optional[B]): Optional[B] = fold[Optional[B]](null)(f)
+    def flatten[B](using ev: A <:< Optional[B]): Optional[B] = flatMap(ev)
+    def getOrElse[B >: A](fallback: => B): B = if isEmpty then fallback else get
+    def filter(p: A => Boolean): Optional[A] = if isEmpty || p(get) then m else null
+    def orElse[B >: A](fallback: => Optional[B]): Optional[B] = if isEmpty then fallback else m
+
+    def toResult: Result[A, Null] = m match
+      case null => Err(null)
+      case p    => p
+
+    def toStable: redef.data.Optional[A] = fold[redef.data.Optional[A]](null)(a => redef.data.Present(a))
+
+@experimental
+object Optional:
+  def empty[A]: Optional[A] = null
+
+  /** Normalize nullable inputs. Use Present(value) to preserve a present null. */
+  def apply[A](value: A | Null): Optional[A] =
+    if value == null then empty else Present(value)
+
+  inline def when[A](cond: Boolean)(value: => A): Optional[A] =
+    if cond then Present[A](value) else empty[A]
