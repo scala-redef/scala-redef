@@ -64,7 +64,7 @@ object OptionalProperties extends Properties("Optional"):
       m.orElse(optional(other)) == optional(ref.orElse(other)) &&
       m.zip(optional(other)) == optional(pair) &&
       optional(pair).unzip == (optional(a), optional(b)) &&
-
+      m.map(x => (x, s, x.toLong + 1)).toOption == triple
 
   property("flatten agrees with Option") = forAll: (ref: Option[Option[Int]]) =>
     optional(ref.map(x => optional(x))).flatten == optional(ref.flatten)
@@ -105,7 +105,7 @@ object OptionalProperties extends Properties("Optional"):
     val outer: Optional[Any] = Present(widened)
     read(absent).isEmpty && read(nested) == Some(absent) && nested.flatten.isEmpty &&
     read(outer).contains(widened) && read(Present(null)) == Some(null) &&
-    read(Present(())) == Some(()) && 1.0 / Present(-0.0).value == Double.NegativeInfinity
+    read(Present(())) == Some(()) && read(Present(-0.0)).exists(x => 1.0 / x == Double.NegativeInfinity)
 
   property("ordinary optional layers share the payload key after widening") = Prop:
     val one: Optional[Any] = Present("x")
@@ -137,8 +137,8 @@ object OptionalProperties extends Properties("Optional"):
         x => { calls += 1; x.toLong * 2 }
       val result = m.fold({ defaults += 1; -3L })(make())
       factories == 1 && (m match
-        case null => result == -3L && calls == 0 && defaults == 1
-        case p    => result == p.value.toLong + p.value && calls == 1 && defaults == 0)
+        case Present(x) => result == x.toLong + x && calls == 1 && defaults == 0
+        case _          => result == -3L && calls == 0 && defaults == 1)
 
   property("by-name branches run exactly once when selected") = Prop:
     domain.forall: select =>

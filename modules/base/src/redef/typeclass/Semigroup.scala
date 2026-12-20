@@ -16,6 +16,7 @@ import scala.reflect.ClassTag
  */
 trait Semigroup:
   self =>
+
   type Self
 
   def combine(x: Self, y: Self): Self
@@ -43,13 +44,15 @@ trait Semigroup:
    */
   def combineAllOption(xs: IterableOnce[Self]^): Option[Self] =
     val it = xs.iterator
-    if !it.hasNext then None
+    if !it.hasNext then
+      None
     else
       val b = newBuilder(it.next())
       while it.hasNext do b.addOne(it.next())
       Some(b.result())
 
 sealed trait LowPrioritySemigroupInstances:
+
   given seqSemigroup: [A] => Seq[A] is Monoid:
     def empty: Seq[A] = Seq.empty
     def combine(x: Seq[A], y: Seq[A]): Seq[A] = x ++ y
@@ -132,3 +135,30 @@ object Semigroup extends LowPrioritySemigroupInstances:
     def combine(x: Unit, y: Unit): Unit = ()
 
 end Semigroup
+
+
+/**
+ * A semigroup with a two-sided identity.
+ * Instances can capture the same capabilities as Semigroup.
+ */
+trait Monoid extends Semigroup:
+
+  def empty: Self
+
+  def combineAll(xs: IterableOnce[Self]^): Self =
+    combineAllOption(xs).getOrElse(empty)
+
+  /** Like Iterator.fill, nonpositive counts produce the identity. */
+  def combineN(x: Self, n: Int): Self =
+    combineAll(Iterator.fill(n)(x))
+
+object Monoid:
+
+  def apply[A: Monoid as m]: A is Monoid = m
+
+  def instance[A](identity: A)(f: (A, A) -> A): A is Monoid = new Monoid:
+    type Self = A
+    def empty: A = identity
+    def combine(x: A, y: A): A = f(x, y)
+
+end Monoid

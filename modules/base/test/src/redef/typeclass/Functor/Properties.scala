@@ -18,8 +18,8 @@ object FunctorProperties extends Properties("Functor"):
       laws(xs, ys, xs.zip(ys)) && laws(o, right, o.zip(right)) &&
       laws[Optional](optional(o), optional(right), optional(o.zip(right)))
 
-  property("LazyFunctor defers Iterator callbacks and preserves order") = Prop:
-    def mapped[F[_]: LazyFunctor](xs: F[Int]^)(f: Int => Int): F[Int]^{xs, f} = xs.map(f)
+  property("Mappable defers Iterator callbacks and preserves order") = Prop:
+    def mapped[F[_]: Mappable](xs: F[Int]^)(f: Int => Int): F[Int]^{xs, f} = xs.map(f)
     var calls = 0
     val it = mapped(Iterator(1, 3))(n => { calls += 1; n + 1 })
     calls == 0 && it.next() == 2 && calls == 1 && it.toList == List(4) && calls == 2 &&
