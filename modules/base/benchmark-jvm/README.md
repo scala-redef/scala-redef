@@ -9,17 +9,17 @@ Run these commands from the `scala-redef` repository root. The default task runs
 
 ```sh
 # Correctness regression checks for the benchmarks
-mill redef.modules.base.benchmark.jvm.test
+./mill redef.modules.base.benchmark.jvm.test
 
 # List JMH benchmarks
-mill redef.modules.base.benchmark.jvm -l
+./mill redef.modules.base.benchmark.jvm -l
 
 # Run all Result benchmarks with GC allocation profiling
-mill redef.modules.base.benchmark.jvm -prof gc -foe true
+./mill redef.modules.base.benchmark.jvm -prof gc -foe true
 
 # Run a targeted subset (e.g. direct style vs Applicative product / map2)
-mill redef.modules.base.benchmark.jvm '.*(productAccumulate|map2Accumulate|directAccumulate|directFailFast)$' -prof gc -foe true
+./mill redef.modules.base.benchmark.jvm '.*(productAccumulate|map2Accumulate|directAccumulate|directFailFast)$' -prof gc -foe true
 
 # Optional: compare with Scala 3 JVM bytecode optimizer (-opt -opt-inline)
-REDEF_OPT_INLINE=1 mill redef.modules.base.benchmark.jvm '.*(productAccumulate|map2Accumulate|traverseAccumulate|pipelineAndThen)$' -prof gc -foe true
+REDEF_OPT_INLINE=1 ./mill redef.modules.base.benchmark.jvm '.*(productAccumulate|map2Accumulate|traverseAccumulate|pipelineAndThen)$' -prof gc -foe true
 ```

@@ -1,4 +1,4 @@
-MILL := mill
+MILL := ./mill
 TASK_TARGET := redef.base._
 
 .PHONY: bloop

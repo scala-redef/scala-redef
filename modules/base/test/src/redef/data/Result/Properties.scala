@@ -286,12 +286,10 @@ object ResultProperties extends Properties("Result"):
       "x",
       Ok("x"),
       Err("x"),
-      Present("x"),
       Ok(Ok("x")),
-      Err(Err("x")),
-      Present(Present("x"))
+      Err(Err("x"))
     )
-    keys.size == 7 && keys.contains(Ok(Ok("x"))) && keys.contains(Err(Err("x")))
+    keys.size == 5 && keys.contains(Ok(Ok("x"))) && keys.contains(Err(Err("x")))
 
   property("bifunctor identities, composition, bimap and interchange") = values.forall: r =>
     r.mapErr(identity) == r && r.bimap(identity, identity) == r && maps.forall: f =>

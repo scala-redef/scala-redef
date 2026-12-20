@@ -3,7 +3,7 @@ package redef.testing
 import redef.data.{Err, Ok, Result}
 import utest.*
 
-object ResultSuite extends TestSuite:
+object ResultTestSuite extends TestSuite:
   val tests = Tests:
     test("Result conforms directly to IterableOnce[T] and preserves LUB in heterogeneous lists"):
       val ok: Result[Int, String] = Result.ok(7)

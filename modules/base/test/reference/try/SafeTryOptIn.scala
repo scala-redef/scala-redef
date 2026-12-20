@@ -30,7 +30,7 @@ object SafeTryOptIn:
   val collected = ordinary.collect { case n if n > 0 => n } // Error
   val guarded = for n <- ordinary if n > 0 yield n // Error
   val empty = Optional.empty[Int]
-  val unitError = empty.toResult
+  val unitError = empty.withErr(())
   import redef.data.unsafe.toTry
   val exceptionError = empty.toTry // Error
   val explicit = Option.empty[Int].okOr(())

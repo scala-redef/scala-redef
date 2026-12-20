@@ -1,587 +1,192 @@
 package redef.data
 
-import java.util.Objects
-import scala.CanEqual
-import scala.collection.Iterable
-import scala.collection.immutable.{List, Nil}
+import scala.util.boundary
 
-private[data] def samePayload(x: Any, y: Any): Boolean =
-  Objects.equals(x.asInstanceOf[AnyRef | Null], y.asInstanceOf[AnyRef | Null])
 
-/** A distinct product even after widening the payload or the optional to Any. */
-final case class Present[+A](value: A) derives CanEqual:
-  // Boxed equality is reflexive for NaN and distinguishes the two zeros.
-  override def equals(other: Any): Boolean = other.asInstanceOf[Matchable] match
-    case that: Present[?] => samePayload(value, that.value)
-    case _                => false
-
-  override def hashCode(): Int = 31 + Objects.hashCode(value.asInstanceOf[AnyRef | Null])
-
-/** Null is empty. Use Present to store a null payload without losing a layer. */
-type Optional[+A] = Present[A] | Null
+opaque type Present[+A] <: AnyRef = AnyRef
 
 object Present:
-  private val presentNull = new Present[Null](null)
-  private val yes = new Present(true)
-  private val no = new Present(false)
 
-  def apply(value: Boolean): Present[Boolean] = if value then yes else no
+  private final case class Valid(inner: Valid | Null)
 
-  def apply[A](value: A): Present[A] =
-    // The cached immutable product contains exactly the supplied value.
-    if value == null then presentNull.asInstanceOf[Present[A]]
-    else new Present(value)
+  private val presentNull = Valid(null)
 
-  // A transparent union looks up extensions on its alternatives.
+
+  def apply[A](value: A): Present[A] = value.asInstanceOf[AnyRef | Null] match
+    case null       => presentNull
+    case tag: Valid => Valid(tag)
+    case other      => other
+
+  extension [A](p: Present[A])
+    def value: A = p match
+      case tag: Valid => tag.inner.asInstanceOf[A]
+      case other      => other.asInstanceOf[A]
+
+
+  def unapply[A](m: Optional[A]): View[A] =
+    new View(m)
+
+  final class View[+A] private[Present] (private val m: Optional[A]) extends AnyVal:
+    def isEmpty: Boolean = m == null
+
+    def get: A = m.nn.value
+
   export Optional.{apply as _, empty as _, when as _, unless as _, option2Iterable as _, given, *}
+
+end Present
+
+/**
+ * The optional fragment of SIP-84 on Scala with explicit nulls.
+ *
+ * Write `Optional[A]` for `A?`, `Present(a)` for `Ok(a)` and `null` for absence.
+ * `Optional(a)` normalizes nullable input. `Present(a)` preserves even a null payload.
+ * Use `maybe { x.? + y.? }` for direct style or a guarded `for` comprehension.
+ *
+ * Stock Scala cannot supply postfix syntax, automatic adaptation, specialized erasure
+ * or compiler support for optional extractors.Match on a typed optional, never `Any`.
+ * For exhaustivity use `case null` then `case p => p.value`, or use `fold`.
+ * `withErr` and `mapErr` return the separate, allocated `Result[A, E]` type.
+ *
+ * References pass through unchanged, so equality and hashing cannot distinguish
+ * ordinary payloads from their optional layers.
+ *
+ * JVM primitives still box. Only nesting a present null marker needs a new wrapper.
+ * This is not a `Product`.
+ */
+type Optional[+A] = Present[A] | Null
 
 object Optional:
 
-  extension [A](self: Optional[A])
+  given [A, B] => CanEqual[A, B] => CanEqual[Optional[A], Optional[B]] = CanEqual.derived
+  given left: [A, B] => CanEqual[A, B] => CanEqual[Optional[A], B] = CanEqual.derived
+  given right: [A, B] => CanEqual[A, B] => CanEqual[A, Optional[B]] = CanEqual.derived
 
-    /**
-     * Returns true if the option is $null, false otherwise.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(_) => false
-     *   case null       => true
-     * }
-     * ```
-     */
-    final inline def isEmpty: Boolean =
-      self match
-        case null => true
-        case _    => false
+  def apply[A](value: A | Null): Optional[A] =
+      if value == null then null else Present(value)
 
-    /**
-     * Returns true if the option is an instance of $some, false otherwise.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(_) => true
-     *   case null       => false
-     * }
-     * ```
-     */
-    final inline def isDefined: Boolean =
-      !isEmpty
+  inline def empty[A]: Optional[A] =
+    null
 
-    /**
-     * Returns the option's value if the option is nonempty, otherwise return
-     * the result of evaluating `default`.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * option match {
-     *   case Present(x) => x
-     *   case null       => default
-     * }
-     * ```
-     *
-     * @param default
-     *   the default expression.
-     */
-    final inline def getOrElse[B >: A](default: => B): B =
-      self match
-        case null => default
-        case p    => p.value
+  inline def when[A](cond: Boolean)(inline value: A): Optional[A] =
+    if cond then Present(value) else null
 
-    /**
-     * Returns the option's value if it is nonempty, or `null` if it is empty.
-     *
-     * Although the use of null is discouraged, code written to use $option must
-     * often interface with code that expects and returns nulls.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(x) => x
-     *   case null       => null
-     * }
-     * ```
-     *
-     * @example
-     *
-     * ```scala
-     * val initialText: Optional[String] = getInitialText
-     * val textField = new JComponent(initialText.orNull, 20)
-     * ```
-     */
-    final inline def orNull[A1 >: A](using ev: Null <:< A1): A1 =
-      self.getOrElse(ev(null))
+  inline def unless[A](cond: Boolean)(inline value: A): Optional[A] =
+    when(!cond)(value)
 
-    /**
-     * Returns a $some containing the result of applying $f to this $option's
-     * value if this $option is nonempty. Otherwise return $null.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(x) => Present(f(x))
-     *   case null       => null
-     * }
-     * ```
-     *
-     * @note
-     *   This is similar to `flatMap` except here, $f does not need to wrap its
-     *   result in an $option.
-     *
-     * @param f
-     *   the function to apply
-     * @see
-     *   flatMap
-     * @see
-     *   foreach
-     */
-    // Keep the reference comparison generic: inlining reboxes primitive inputs and outputs.
-    final def map[B](f: A => B): Optional[B] =
-      self match
-        case null => null
-        case p =>
-          val before = p.value
-          val after = f(before)
-          // Equality alone would discard distinct but equal replacements.
-          if before.asInstanceOf[AnyRef] eq after.asInstanceOf[AnyRef] then p.asInstanceOf[Present[B]]
-          else Present(after)
+  def option2Iterable[A](m: Optional[A]): Iterable[A] =
+    m.toList
 
-    /**
-     * Returns the result of applying $f to this $option's value if the $option
-     * is nonempty. Otherwise, evaluates expression `ifEmpty`.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(x) => f(x)
-     *   case null       => ifEmpty
-     * }
-     * ```
-     *
-     * This is also equivalent to:
-     *
-     * ```scala
-     * option.map(f).getOrElse(ifEmpty)
-     * ```
-     *
-     * @param ifEmpty
-     *   the expression to evaluate if empty.
-     * @param f
-     *   the function to apply if nonempty.
-     */
-    final inline def fold[B](ifEmpty: => B)(f: A => B): B =
-      self match
-        case null => ifEmpty
-        case p    => f(p.value)
+  extension [A](opt: Optional[A])
+    inline def isEmpty: Boolean =
+      opt == null
 
-    /**
-     * Returns the result of applying $f to this $option's value if this $option
-     * is nonempty. Returns $null if this $option is empty. Slightly different
-     * from `map` in that $f is expected to return an $option (which could be
-     * $null).
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(x) => f(x)
-     *   case null       => null
-     * }
-     * ```
-     *
-     * @param f
-     *   the function to apply
-     * @see
-     *   map
-     * @see
-     *   foreach
-     */
-    final inline def flatMap[B](f: A => Optional[B]): Optional[B] =
-      self match
-        case null => null
-        case p    => f(p.value)
+    inline def isDefined: Boolean =
+      opt != null
 
-    /**
-     * Returns the nested $option value if it is nonempty. Otherwise, return
-     * $null.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(Present(b)) => Present(b)
-     *   case _                   => null
-     * }
-     * ```
-     *
-     * @example
-     *
-     * ```scala
-     * Present(Present("something")).flatten
-     * ```
-     *
-     * @param ev
-     *   an implicit conversion that asserts that the value is also an $option.
-     * @see
-     *   flatMap
-     */
+    inline def nonEmpty: Boolean =
+      opt != null
+
+    inline def fold[B](ifEmpty: => B)(f: A => B): B =
+      if opt == null then ifEmpty else f(opt.value)
+
+    inline def getOrElse[B >: A](default: => B): B =
+      if opt == null then default else opt.value
+
+    inline def orElse[B >: A](alternative: => Optional[B]): Optional[B] =
+      if opt == null then alternative else opt
+
+    inline def orNull: A | Null =
+      if opt == null then null else opt.value
+
+    inline def map[B](inline f: A => B): Optional[B] =
+      if opt == null then null else Present(f(opt.value))
+
+    inline def flatMap[B](inline f: A => Optional[B]): Optional[B] =
+      if opt == null then null else f(opt.value)
+
     def flatten[B](using ev: A <:< Optional[B]): Optional[B] =
-      if self == null then null else ev(self.value)
+      opt.flatMap(ev)
 
-    /**
-     * Returns this $option if it is nonempty **and** applying the predicate $p
-     * to this $option's value returns true. Otherwise, return $null.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * option match {
-     *   case Present(x) if p(x) => Present(x)
-     *   case _                  => null
-     * }
-     * ```
-     *
-     * @param p
-     *   the predicate used for testing.
-     */
-    final inline def filter(p: A => Boolean): Optional[A] =
-      if self == null || p(self.value) then self else null
+    inline def foreach[U](inline f: A => U): Unit =
+      if opt != null then f(opt.value)
 
-    /**
-     * Returns this $option if it is nonempty **and** applying the predicate $p
-     * to this $option's value returns false. Otherwise, return $null.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(x) if !p(x) => Present(x)
-     *   case _                   => null
-     * }
-     * ```
-     *
-     * @param p
-     *   the predicate used for testing.
-     */
-    final inline def filterNot(p: A => Boolean): Optional[A] =
-      if self == null || !p(self.value) then self else null
+    inline def filter(inline p: A => Boolean): Optional[A] =
+      if opt == null || p(opt.value) then opt else null
 
-    /**
-     * Returns false if the option is $null, true otherwise.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(_) => true
-     *   case null       => false
-     * }
-     * ```
-     *
-     * @note
-     *   Implemented here to avoid the implicit conversion to Iterable.
-     */
-    final inline def nonEmpty: Boolean =
-      isDefined
+    inline def filterNot(inline p: A => Boolean): Optional[A] =
+      if opt != null && p(opt.value) then null else opt
 
-    /**
-     * Tests whether the option contains a given value as an element.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(x) => x == elem
-     *   case null       => false
-     * }
-     * ```
-     *
-     * @example
-     *
-     * ```scala
-     * // Returns true because Present instance contains string "something" which equals "something".
-     * Present("something") contains "something"
-     *
-     * // Returns false because "something" != "anything".
-     * Present("something") contains "anything"
-     *
-     * // Returns false when method called on null.
-     * null contains "anything"
-     * ```
-     *
-     * @param elem
-     *   the element to test.
-     * @return
-     *   `true` if the option has an element equal to `elem` under the same
-     *   null-safe boxed equality as `Present`, `false` otherwise.
-     */
-    final def contains[A1 >: A](elem: A1): Boolean =
-      self != null && samePayload(self.value, elem)
+    inline def withFilter(inline p: A => Boolean): Optional[A] =
+      opt.filter(p)
 
-    /**
-     * Returns true if this option is nonempty **and** the predicate $p returns
-     * true when applied to this $option's value. Otherwise, returns false.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(x) => p(x)
-     *   case null       => false
-     * }
-     * ```
-     *
-     * @param p
-     *   the predicate to test
-     */
-    final inline def exists(p: A => Boolean): Boolean =
-      self != null && p(self.value)
+    inline def exists(inline p: A => Boolean): Boolean =
+      opt != null && p(opt.value)
 
-    /**
-     * Returns true if this option is empty **or** the predicate $p returns true
-     * when applied to this $option's value.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(x) => p(x)
-     *   case null       => true
-     * }
-     * ```
-     *
-     * @param p
-     *   the predicate to test
-     */
-    final inline def forall(p: A => Boolean): Boolean =
-      self == null || p(self.value)
+    inline def forall(inline p: A => Boolean): Boolean =
+      opt == null || p(opt.value)
 
-    /**
-     * Applies the given procedure $f to the option's value, if it is nonempty.
-     * Otherwise, do nothing.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(x) => f(x)
-     *   case null       => ()
-     * }
-     * ```
-     *
-     * @param f
-     *   the procedure to apply.
-     * @see
-     *   map
-     * @see
-     *   flatMap
-     */
-    final inline def foreach[U](f: A => U): Unit =
-      if self != null then f(self.value)
+    def contains[B >: A](elem: B): Boolean =
+      opt != null && opt.value == elem
 
-    /**
-     * Returns a $some containing the result of applying `pf` to this $option's
-     * contained value, **if** this option is nonempty **and** `pf` is defined
-     * for that value. Returns $null otherwise.
-     *
-     * @example
-     *
-     * ```scala
-     * // Returns Present(HTTP) because the partial function covers the case.
-     * Present("http") collect { case "http" => "HTTP" }
-     *
-     * // Returns null because the partial function doesn't cover the case.
-     * Present("ftp") collect { case "http" => "HTTP" }
-     *
-     * // Returns null because the option is empty. There is no value to pass to the partial function.
-     * null collect { case value => value }
-     * ```
-     *
-     * @param pf
-     *   the partial function.
-     * @return
-     *   the result of applying `pf` to this $option's value (if possible), or
-     *   $null.
-     */
-    final inline def collect[B](pf: PartialFunction[A, B]^): Optional[B] =
-      if self == null then null
+    def collect[B](pf: PartialFunction[A, B]^): Optional[B] =
+      if opt == null
+      then null
+      else pf.andThen(Present(_)).applyOrElse(m.value, _ => null)
+
+    def zip[B](that: Optional[B]): Optional[(A, B)] =
+      if opt == null || that == null
+      then null
+      else Present((opt.value, that.value))
+
+    def unzip[B, C](using pair: A <:< (B, C)): (Optional[B], Optional[C]) =
+      if opt == null
+      then (null, null)
       else
-        pf.lift(self.value) match
-          case Some(value) => Present(value)
-          case None        => null
+        val (b, c) = pair(opt.value)
+        (Present(b), Present(c))
 
-    /**
-     * Returns this $option if it is nonempty, otherwise return the result of
-     * evaluating `alternative`.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(x) => Present(x)
-     *   case null       => alternative
-     * }
-     * ```
-     *
-     * @param alternative
-     *   the alternative expression.
-     */
-    final inline def orElse[B >: A](alternative: => Optional[B]): Optional[B] =
-      if isEmpty then alternative else self
-
-    /**
-     * Returns a $some formed from this option and another option by combining
-     * the corresponding elements in a pair. If either of the two options is
-     * empty, $null is returned.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * (option1, option2) match {
-     *   case (Present(x), Present(y)) => Present((x, y))
-     *   case _                        => null
-     * }
-     * ```
-     *
-     * @example
-     *
-     * ```scala
-     * // Returns Present(("foo", "bar")) because both options are nonempty.
-     * Present("foo") zip Present("bar")
-     *
-     * // Returns null because `that` option is empty.
-     * Present("foo") zip null
-     *
-     * // Returns null because `this` option is empty.
-     * null zip Present("bar")
-     * ```
-     *
-     * @param that
-     *   the options which is going to be zipped
-     */
-    final def zip[A1 >: A, B](that: Optional[B]): Optional[(A1, B)] =
-      if self == null || that == null then null else Present((self.value, that.value))
-
-    /**
-     * Converts an Optional of a pair into an Optional of the first element and
-     * an Optional of the second element.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present((x, y)) => (Present(x), Present(y))
-     *   case _               => (null, null)
-     * }
-     * ```
-     *
-     * @tparam A1
-     *   the type of the first half of the element pair
-     * @tparam A2
-     *   the type of the second half of the element pair
-     * @param asPair
-     *   an implicit conversion which asserts that the element type of this
-     *   Optional is a pair.
-     * @return
-     *   a pair of Options, containing, respectively, the first and second half
-     *   of the element pair of this Optional.
-     */
-    final def unzip[A1, A2](using
-        asPair: A <:< (A1, A2)
-    ): (Optional[A1], Optional[A2]) =
-      if self == null
-      then //
-        (null, null)
-      else
-        val e = asPair(self.value)
-        (Present(e._1), Present(e._2))
-
-    /**
-     * Converts an Optional of a triple into three Options, one containing the
-     * element from each position of the triple.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present((x, y, z)) => (Present(x), Present(y), Present(z))
-     *   case _                  => (null, null, null)
-     * }
-     * ```
-     *
-     * @tparam A1
-     *   the type of the first of three elements in the triple
-     * @tparam A2
-     *   the type of the second of three elements in the triple
-     * @tparam A3
-     *   the type of the third of three elements in the triple
-     * @param asTriple
-     *   an implicit conversion which asserts that the element type of this
-     *   Optional is a triple.
-     * @return
-     *   a triple of Options, containing, respectively, the first, second, and
-     *   third elements from the element triple of this Optional.
-     */
-    final def unzip3[A1, A2, A3](using
-        asTriple: A <:< (A1, A2, A3)
-    ): (Optional[A1], Optional[A2], Optional[A3]) =
-      if self == null
-      then //
+    def unzip3[B, C, D](
+      using triple: A <:< (B, C, D)
+    ): (Optional[B], Optional[C], Optional[D]) =
+      if opt == null
+      then
         (null, null, null)
       else
-        val e = asTriple(self.value)
-        (Present(e._1), Present(e._2), Present(e._3))
+        val (b, c, d) = triple(opt.value)
+        (Present(b), Present(c), Present(d))
 
-    /**
-     * Returns a singleton list containing the $option's value if it is
-     * nonempty, or the empty list if the $option is empty.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(x) => List(x)
-     *   case null       => Nil
-     * }
-     * ```
-     */
     def toList: List[A] =
-      if self == null then List() else ::(self.value, Nil)
+      if opt == null then Nil else List(opt.value)
 
-    def toResult: Result[A, Unit] =
-      if self == null
-      then Err(())
-      else Ok(self.value)
+    def toOption: Option[A] =
+      if opt == null then None else Some(opt.value)
 
-  given [A, B] => CanEqual[A, B] => CanEqual[Optional[A], Optional[B]] =
-    CanEqual.derived
+    def toEither: Either[Null, A] =
+      if opt == null then Left(null) else Right(opt.value)
 
-  /** Keep conversion explicit so Iterable.map cannot shadow Optional.map. */
-  def option2Iterable[A](xo: Optional[A]): Iterable[A] = xo.toList
+    def withErr[E](e: E): Result[A, E] =
+      if opt == null then Err(e) else Ok(opt.value)
 
-  def apply(x: Boolean): Present[Boolean] = Present(x)
+    def mapErr[E](f: Null => E): Result[A, E] =
+      if opt == null then Err(f(null)) else Ok(opt.value)
 
-  /** Creates `Present(x)` if `x` is not null, and null otherwise. */
-  // Keep the erased argument: inlining can box an Int for each use of x.
-  def apply[A](x: A | Null): Optional[A] =
-    if x == null then null else new Present(x)
+    def toResult: Result[A, Null] =
+      opt.withErr(null)
 
-  /** Returns the empty optional. */
-  inline def empty[A]: Optional[A] = null
-
-  /** Evaluates and wraps `a` only when `cond` is true. */
-  inline def when[A](cond: Boolean)(a: => A): Optional[A] =
-    if cond then Present[A](a) else null
-
-  /** Evaluates and wraps `a` only when `cond` is false. */
-  inline def unless[A](cond: Boolean)(a: => A): Optional[A] =
-    when[A](!cond)(a)
+    inline def ?(using boundary.Label[Null]): A =
+      if opt == null then boundary.break(null) else opt.value
 
 end Optional
+
+
+extension [A](opt: Option[A])
+  def toMaybe: Optional[A] = opt match
+    case Some(a) => Present(a)
+    case None    => null
+
+
+/**
+ * The first empty `.?` exits the scope. A normal null result is present.
+ */
+inline def maybe[A](inline body: boundary.Label[Null] ?=> A): Optional[A] =
+  boundary[Optional[A]](Present(body))

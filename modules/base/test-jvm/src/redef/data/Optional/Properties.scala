@@ -16,5 +16,5 @@ object OptionalJvmProperties extends Properties("Optional JVM"):
     val failed = absent.toTry match
       case Err(_: NoSuchElementException) => true
       case _                             => false
-    threw && failed && absent.toResult == Err(()) && m.get == x &&
+    threw && failed && absent.toResult == Err(null) && m.get == x &&
     m.toResult == Ok(x) && m.toTry == Ok(x)
