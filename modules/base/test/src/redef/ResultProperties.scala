@@ -2,8 +2,8 @@ package redef
 
 import org.scalacheck.Prop.forAll
 import org.scalacheck.Properties
-import redef.base.typeclass.Semigroup
-import redef.base.typeclass.Semigroup.given
+import redef.typeclass.Semigroup
+import redef.typeclass.Semigroup.given
 import redef.data.*
 import redef.data.Result.*
 
@@ -208,30 +208,20 @@ object ResultProperties extends Properties("Result"):
         c: Set[Int]
     ) =>
       import Semigroup.|+|
-      val v1 = xs.toVector
-      val v2 = ys.toVector
-      val v3 = zs.toVector
-      val q1: Seq[Int] = xs
-      val q2: Seq[Int] = ys
-      val q3: Seq[Int] = zs
-      val listSg = Semigroup[List[Int]]
-      val strSg = Semigroup[String]
-      val vecSg = Semigroup[Vector[Int]]
-      val setSg = Semigroup[Set[Int]]
-      val seqSg = Semigroup[Seq[Int]]
-      ((xs |+| ys) |+| zs) == (xs |+| (ys |+| zs)) &&
-      ((v1 |+| v2) |+| v3) == (v1 |+| (v2 |+| v3)) &&
-      ((q1 |+| q2) |+| q3) == (q1 |+| (q2 |+| q3)) &&
-      ((s1 |+| s2) |+| s3) == (s1 |+| (s2 |+| s3)) &&
-      ((a |+| b) |+| c) == (a |+| (b |+| c)) &&
-      ((() |+| ()) |+| ()) == (() |+| (() |+| ())) &&
-      listSg.combineAllOption(List(xs, ys, zs)) == Some(xs |+| ys |+| zs) &&
-      listSg.combineAllOption(Nil) == None &&
-      vecSg.combineAllOption(List(v1, v2, v3)) == Some(v1 |+| v2 |+| v3) &&
-      seqSg.combineAllOption(List(q1, q2, q3)) == Some(q1 |+| q2 |+| q3) &&
-      setSg.combineAllOption(List(a, b, c)) == Some(a |+| b |+| c) &&
-      strSg.combineAllOption(List(s1, s2, s3)) == Some(s1 |+| s2 |+| s3) &&
-      Semigroup.instance[Int](_ + _).combineAllOption(List(1, 2, 3)) == Some(6)
+      def associative[A: Semigroup](x: A, y: A, z: A): Boolean =
+        val left = (x |+| y) |+| z
+        left == (x |+| (y |+| z)) &&
+        A.combineAllOption(List(x, y, z)) == Some(left) &&
+        A.combineAllOption(Nil).isEmpty
+
+      given Int is Semigroup = Semigroup.instance[Int](_ + _)
+      associative(xs, ys, zs) &&
+      associative(xs.toVector, ys.toVector, zs.toVector) &&
+      associative[Seq[Int]](xs, ys, zs) &&
+      associative(s1, s2, s3) &&
+      associative(a, b, c) &&
+      associative((), (), ()) &&
+      Semigroup[Int].combineAllOption(List(1, 2, 3)) == Some(6)
 
   property("Naturality of toOption, errOption, toSeq, toErr and toEither") = forAll:
     (ref: Either[String, Int], f: Int => Long, g: String => Int) =>

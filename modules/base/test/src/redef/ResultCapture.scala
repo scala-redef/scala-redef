@@ -1,9 +1,11 @@
 package redef.testing
 
 import redef.data.{Err, Result, Try}
+import scala.caps
+import scala.util.Failure
 
 object ResultCapture:
-  class Logger:
+  class Logger extends caps.Mutable:
     var messages = List.empty[String]
 
   def run(): Unit =
@@ -12,7 +14,7 @@ object ResultCapture:
       Try.catchException { case ex: Exception =>
         log.messages = ex.getMessage :: log.messages
         ex
-      }(scala.util.Failure(error).get)
+      }(Failure(error).get)
     val logger = new Logger
     assert(exec(using logger)() == Err(error))
     assert(logger.messages == List("oops"))

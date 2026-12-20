@@ -2,6 +2,7 @@ package redef.testing
 
 import redef.data.{Err, Ok, Optional, Present, Result, Try}
 import utest.*
+import scala.caps.{SharedCapability, Stateful}
 
 object ResultSuite extends TestSuite:
   private sealed trait Domain
@@ -87,7 +88,7 @@ object ResultSuite extends TestSuite:
       )
 
     test("accumulating traverse, product and ap combine errors with Semigroup"):
-      import redef.base.typeclass.Semigroup.given
+      import redef.typeclass.Semigroup.given
       val a: Result[Int, List[String]] = Err(List("a"))
       val b: Result[Int, List[String]] = Err(List("b"))
       assert(a.product(b) == Err(List("a", "b")))
@@ -95,8 +96,14 @@ object ResultSuite extends TestSuite:
       assert(a.findOk(Ok(1)) == Ok(1))
       assert(Result.sequence(List(a, Ok(2), b)) == Err(List("a", "b")))
 
+    test("sequence uses the caller's Semigroup for three or more errors"):
+      import redef.typeclass.Semigroup
+      given String is Semigroup = Semigroup.instance[String](_ + ":" + _)
+      val inputs: List[Result[Int, String]] = List(Err("a"), Ok(1), Err("b"), Err("c"), Err("d"))
+      assert(Result.sequence(inputs) == Err("a:b:c:d"))
+
     test("traverse, sequence, and traverseAll preserve collection shapes for Seq, List, Vector, Set, ArraySeq, and LazyList"):
-      import redef.base.typeclass.Semigroup.given
+      import redef.typeclass.Semigroup.given
       import scala.collection.immutable.{ArraySeq, Seq}
       val vec: Result[Vector[Int], List[String]] = Result.traverse(Vector(1, 2, 3))(n => Ok(n + 1))
       val seq: Result[Seq[Int], List[String]] = Result.traverse(Seq(1, 2, 3))(n => Ok(n + 1))
@@ -136,7 +143,7 @@ object ResultSuite extends TestSuite:
       assert(sum == Ok(42), failed == Err("boom"), checked == Ok.unit, raised == Err("early"))
 
     test("direct style accumulating with Result.accumulate without extra imports"):
-      import redef.base.typeclass.Semigroup.given
+      import redef.typeclass.Semigroup.given
       val okA: Result[Int, List[String]] = Result.ok(20)
       val okB: Result[Int, List[String]] = Result.ok(22)
       val errA: Result[Int, List[String]] = Result.err(List("bad a"))
@@ -201,10 +208,10 @@ object ResultSuite extends TestSuite:
       assert(recordedOnly == Err(List("late")))
 
     test("capture checking allows impure callbacks and capturing iterables"):
-      import redef.base.typeclass.Semigroup.given
-      class Counter extends scala.caps.SharedCapability:
+      import redef.typeclass.Semigroup.given
+      class Counter extends SharedCapability, Stateful:
         var count = 0
-        def bump(): Int =
+        update def bump(): Int =
           count += 1
           count
       def run(using c: Counter): Result[List[Int], List[String]] =

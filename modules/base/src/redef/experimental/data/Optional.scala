@@ -1,5 +1,6 @@
 package redef.data.experimental
 
+import redef.data.{Err, Ok, Result}
 import scala.annotation.experimental
 
 /** Share the success encoding without exposing a subtype relation to Result. */
@@ -21,7 +22,7 @@ object Present:
 
   extension [A](p: Present[A])
     /** Total after matching null first under explicit nulls. */
-    def value: A = Result.Ok.unapply[A, Nothing](p).get
+    def value: A = p.merge
 
   extension [A](m: Optional[A])
     def isEmpty: Boolean = m == null

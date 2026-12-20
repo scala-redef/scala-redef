@@ -8,7 +8,7 @@ import utest.*
  * matches the reference semantics across 0%, 50%, and 100% error rates.
  */
 object ResultBenchSuite extends TestSuite:
-  private def prepared(rate: Int): ResultBench =
+  private def prepared(rate: Int): ResultBench^ =
     val bench = new ResultBench
     bench.errorPercent = rate
     bench.prepare()

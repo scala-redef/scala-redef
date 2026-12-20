@@ -34,10 +34,11 @@ Mill and Bazel use Scala 3.10.0 with these compiler flags by default:
 - `-Yexplicit-nulls`
 - `-language:experimental.captureChecking`
 - `-language:experimental.separationChecking`
+- `-language:experimental.modularity`
 - `-language:experimental.erasedDefinitions`
 - `-language:experimental.pureFunctions`
-- `-language:experimental.modularity`
 - `-language:experimental.inlineTraits`
+- `-language:experimental`
 
 Scala 3.9 supports `scala.Conversion.into` without a language flag. Before 3.9, you needed to enable it with
 `-language:experimental.into`.

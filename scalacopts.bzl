@@ -7,8 +7,9 @@ CHECKED_LANGUAGE = [
     "-Yexplicit-nulls",
     "-language:experimental.captureChecking",
     "-language:experimental.separationChecking",
+    "-language:experimental.modularity",
     "-language:experimental.erasedDefinitions",
     "-language:experimental.pureFunctions",
-    "-language:experimental.modularity",
     "-language:experimental.inlineTraits",
+    "-language:experimental.saferExceptions",
 ]

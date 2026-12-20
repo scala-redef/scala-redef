@@ -3,6 +3,8 @@ package redef.testing
 import scala.annotation.tailrec
 import scala.language.implicitConversions
 import scala.util.boundary.Label
+import scala.caps.Mutable
+
 import redef.data.{Err, Ok, Result, Try}
 import redef.data.Result.*
 import utest.*
@@ -71,16 +73,16 @@ object ResultControlSuite extends TestSuite:
     s"Outer($value)"
 
   private case class CheckErr(message: String, index: Int)
-  private class Checker(input: String):
+  private class Checker(input: String) extends caps.Mutable:
     private var index = 0
-    private def expect(c: Char): Result[Unit, CheckErr] = Result.task[CheckErr]:
+    private update def expect(c: Char): Result[Unit, CheckErr] = Result.task[CheckErr]:
       if input(index) != c then raise(CheckErr(s"expected '$c'", index))
       index += 1
 
-    def ordinary(c: Char): Result[Unit, CheckErr] = Result[Unit, CheckErr]:
+    update def ordinary(c: Char): Result[Unit, CheckErr] = Result[Unit, CheckErr]:
       while index < input.length do expect(c).bind
 
-    def task(c: Char): Result[Unit, CheckErr] = Result.task[CheckErr]:
+    update def task(c: Char): Result[Unit, CheckErr] = Result.task[CheckErr]:
       while index < input.length do expect(c).check
 
   val tests = Tests:
