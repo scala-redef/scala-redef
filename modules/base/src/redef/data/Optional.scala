@@ -2,7 +2,6 @@ package redef.data
 
 import java.util.Objects
 import scala.CanEqual
-import scala.annotation.experimental
 import scala.collection.Iterable
 import scala.collection.immutable.{List, Nil}
 
@@ -10,7 +9,7 @@ private[data] def samePayload(x: Any, y: Any): Boolean =
   Objects.equals(x.asInstanceOf[AnyRef | Null], y.asInstanceOf[AnyRef | Null])
 
 /** A distinct product even after widening the payload or the optional to Any. */
-final case class Present[+A](value: A):
+final case class Present[+A](value: A) derives CanEqual:
   // Boxed equality is reflexive for NaN and distinguishes the two zeros.
   override def equals(other: Any): Boolean = other.asInstanceOf[Matchable] match
     case that: Present[?] => samePayload(value, that.value)
@@ -71,27 +70,6 @@ object Optional:
      */
     final inline def isDefined: Boolean =
       !isEmpty
-
-    /**
-     * Returns the option's value.
-     *
-     * This is equivalent to:
-     *
-     * ```scala
-     * optional match {
-     *   case Present(x) => x
-     *   case null       => throw new NoSuchElementException
-     * }
-     * ```
-     *
-     * @note
-     *   The option must be nonempty.
-     * @throws NoSuchElementException
-     *   if the option is empty.
-     */
-    def get: A = self match
-      case null => throw new NoSuchElementException("Null.get")
-      case p    => p.value
 
     /**
      * Returns the option's value if the option is nonempty, otherwise return
@@ -255,7 +233,7 @@ object Optional:
      *   flatMap
      */
     def flatten[B](using ev: A <:< Optional[B]): Optional[B] =
-      if isEmpty then null else ev(self.get)
+      if self == null then null else ev(self.value)
 
     /**
      * Returns this $option if it is nonempty **and** applying the predicate $p
@@ -274,7 +252,7 @@ object Optional:
      *   the predicate used for testing.
      */
     final inline def filter(p: A => Boolean): Optional[A] =
-      if isEmpty || p(self.get) then self else null
+      if self == null || p(self.value) then self else null
 
     /**
      * Returns this $option if it is nonempty **and** applying the predicate $p
@@ -293,7 +271,7 @@ object Optional:
      *   the predicate used for testing.
      */
     final inline def filterNot(p: A => Boolean): Optional[A] =
-      if isEmpty || !p(self.get) then self else null
+      if self == null || !p(self.value) then self else null
 
     /**
      * Returns false if the option is $null, true otherwise.
@@ -345,7 +323,7 @@ object Optional:
      *   null-safe boxed equality as `Present`, `false` otherwise.
      */
     final def contains[A1 >: A](elem: A1): Boolean =
-      !isEmpty && samePayload(self.get, elem)
+      self != null && samePayload(self.value, elem)
 
     /**
      * Returns true if this option is nonempty **and** the predicate $p returns
@@ -364,7 +342,7 @@ object Optional:
      *   the predicate to test
      */
     final inline def exists(p: A => Boolean): Boolean =
-      !isEmpty && p(self.get)
+      self != null && p(self.value)
 
     /**
      * Returns true if this option is empty **or** the predicate $p returns true
@@ -383,7 +361,7 @@ object Optional:
      *   the predicate to test
      */
     final inline def forall(p: A => Boolean): Boolean =
-      isEmpty || p(self.get)
+      self == null || p(self.value)
 
     /**
      * Applies the given procedure $f to the option's value, if it is nonempty.
@@ -406,7 +384,7 @@ object Optional:
      *   flatMap
      */
     final inline def foreach[U](f: A => U): Unit =
-      if !isEmpty then f(self.get)
+      if self != null then f(self.value)
 
     /**
      * Returns a $some containing the result of applying `pf` to this $option's
@@ -433,9 +411,9 @@ object Optional:
      *   $null.
      */
     final inline def collect[B](pf: PartialFunction[A, B]^): Optional[B] =
-      if isEmpty then null
+      if self == null then null
       else
-        pf.lift(self.get) match
+        pf.lift(self.value) match
           case Some(value) => Present(value)
           case None        => null
 
@@ -489,7 +467,7 @@ object Optional:
      *   the options which is going to be zipped
      */
     final def zip[A1 >: A, B](that: Optional[B]): Optional[(A1, B)] =
-      if isEmpty || that.isEmpty then null else Present((self.get, that.get))
+      if self == null || that == null then null else Present((self.value, that.value))
 
     /**
      * Converts an Optional of a pair into an Optional of the first element and
@@ -518,11 +496,11 @@ object Optional:
     final def unzip[A1, A2](using
         asPair: A <:< (A1, A2)
     ): (Optional[A1], Optional[A2]) =
-      if isEmpty
+      if self == null
       then //
         (null, null)
       else
-        val e = asPair(self.get)
+        val e = asPair(self.value)
         (Present(e._1), Present(e._2))
 
     /**
@@ -554,11 +532,11 @@ object Optional:
     final def unzip3[A1, A2, A3](using
         asTriple: A <:< (A1, A2, A3)
     ): (Optional[A1], Optional[A2], Optional[A3]) =
-      if isEmpty
+      if self == null
       then //
         (null, null, null)
       else
-        val e = asTriple(self.get)
+        val e = asTriple(self.value)
         (Present(e._1), Present(e._2), Present(e._3))
 
     /**
@@ -575,21 +553,12 @@ object Optional:
      * ```
      */
     def toList: List[A] =
-      if isEmpty then List() else ::(self.get, Nil)
+      if self == null then List() else ::(self.value, Nil)
 
     def toResult: Result[A, Unit] =
-      if isEmpty
+      if self == null
       then Err(())
-      else Ok(self.get)
-
-    /** Empty creates a fresh exception, so this conversion does not commute
-     * with `map` under result equality. Use `toResult` for a stable error.
-     */
-    @experimental
-    def toTry: Try[A] =
-      if isEmpty
-      then Err(new NoSuchElementException("null.get"))
-      else Ok(self.get)
+      else Ok(self.value)
 
   given [A, B] => CanEqual[A, B] => CanEqual[Optional[A], Optional[B]] =
     CanEqual.derived

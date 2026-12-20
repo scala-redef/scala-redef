@@ -48,7 +48,8 @@ trait Semigroup:
       Some(b.result())
 
 sealed trait LowPrioritySemigroupInstances:
-  given seqSemigroup: [A] => Seq[A] is Semigroup:
+  given seqSemigroup: [A] => Seq[A] is Monoid:
+    def empty: Seq[A] = Seq.empty
     def combine(x: Seq[A], y: Seq[A]): Seq[A] = x ++ y
     override def newBuilder(first: Seq[A]): Semigroup.Builder[Seq[A]] =
       new Semigroup.Builder[Seq[A]]:
@@ -74,7 +75,8 @@ object Semigroup extends LowPrioritySemigroupInstances:
     /** Alias for [[Semigroup.combine]]. */
     inline def |+|(y: A): A = A.combine(x, y)
 
-  given listSemigroup: [A] => List[A] is Semigroup:
+  given listSemigroup: [A] => List[A] is Monoid:
+    def empty: List[A] = Nil
     def combine(x: List[A], y: List[A]): List[A] = x ++ y
 
     override def newBuilder(first: List[A]): Builder[List[A]] =
@@ -83,7 +85,8 @@ object Semigroup extends LowPrioritySemigroupInstances:
         def addOne(a: List[A]): Unit = buf ++= a
         def result(): List[A] = buf.result()
 
-  given vectorSemigroup: [A] => Vector[A] is Semigroup:
+  given vectorSemigroup: [A] => Vector[A] is Monoid:
+    def empty: Vector[A] = Vector.empty
     def combine(x: Vector[A], y: Vector[A]): Vector[A] = x ++ y
 
     override def newBuilder(first: Vector[A]): Builder[Vector[A]] =
@@ -92,7 +95,8 @@ object Semigroup extends LowPrioritySemigroupInstances:
         def addOne(a: Vector[A]): Unit = buf ++= a
         def result(): Vector[A] = buf.result()
 
-  given setSemigroup: [A] => Set[A] is Semigroup:
+  given setSemigroup: [A] => Set[A] is Monoid:
+    def empty: Set[A] = Set.empty
     def combine(x: Set[A], y: Set[A]): Set[A] = x ++ y
     override def newBuilder(first: Set[A]): Builder[Set[A]] =
       new Builder[Set[A]]:
@@ -100,7 +104,8 @@ object Semigroup extends LowPrioritySemigroupInstances:
         def addOne(a: Set[A]): Unit = buf ++= a
         def result(): Set[A] = buf.result()
 
-  given stringSemigroup: String is Semigroup:
+  given stringSemigroup: String is Monoid:
+    def empty: String = ""
     def combine(x: String, y: String): String = x + y
     override def newBuilder(first: String): Builder[String] =
       new Builder[String]:
@@ -108,6 +113,8 @@ object Semigroup extends LowPrioritySemigroupInstances:
         def addOne(a: String): Unit = sb.append(a)
         def result(): String = sb.toString
 
-  given unitSemigroup: Unit is Semigroup = (_, _) => ()
+  given unitSemigroup: Unit is Monoid:
+    def empty: Unit = ()
+    def combine(x: Unit, y: Unit): Unit = ()
 
 end Semigroup

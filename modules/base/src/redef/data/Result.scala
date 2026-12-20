@@ -102,7 +102,7 @@ import redef.typeclass.Semigroup
  * // summary == Err(Vector("empty name", "negative age"))
  * ```
  */
-enum Result[+T, +E] extends IterableOnce[T]:
+enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   self =>
 
   /**
@@ -1314,7 +1314,7 @@ object Result:
    * holds a reference to the input collection, so it works with capability-capturing inputs
    * (`CC[A]^`) under Capture Checking.
    */
-  protected[redef] trait TraverseBuilder[CC[_], T] extends scala.caps.Pure:
+  protected[redef] trait TraverseBuilder[CC[_], T] extends caps.Pure:
     type Out
     def newBuilder(sizeHint: Int): mutable.Builder[T, Out]
 
@@ -1485,23 +1485,6 @@ object Result:
       case o: Ok[A] => o.value
       case e        => e.asInstanceOf[Err[A]].err
 
-  /**
-   * Throwing projections kept out of `Result` and its companion extension scope so callers
-   * must opt in explicitly (`import Result.unsafe.*`).
-   * Marked `@experimental` because partial accessors violate totality.
-   */
-  object unsafe:
-    extension [T, E](result: Result[T, E])
-      @experimental
-      def get: T = result match
-        case Ok(t)  => t
-        case Err(_) => throw new NoSuchElementException("Err.get")
-
-      @experimental
-      def getErr: E = result match
-        case Err(e) => e
-        case Ok(_)  => throw new NoSuchElementException("Ok.getErr")
-
   /** Opt-in conversions and boxed payload equality wrappers. */
   object Conversions:
 
@@ -1535,7 +1518,7 @@ object Result:
       def samePayload(x: Any, y: Any): Boolean =
         Objects.equals(x.asInstanceOf[AnyRef | Null], y.asInstanceOf[AnyRef | Null])
 
-      final class BoxedResult[+T, +E](val result: Result[T, E]):
+      final class BoxedResult[+T, +E](val result: Result[T, E]) derives CanEqual:
         override def equals(other: Any): Boolean = other.asInstanceOf[Matchable] match
           case that: BoxedResult[?, ?] =>
             (result, that.result) match

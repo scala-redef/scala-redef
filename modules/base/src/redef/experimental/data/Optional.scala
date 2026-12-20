@@ -18,7 +18,7 @@ object Present:
   def unapply[A](m: Optional[A]): View[A] = new View(m)
   final class View[+A] private[Present] (private val m: Optional[A]) extends AnyVal:
     def isEmpty: Boolean = m == null
-    def get: A = Present.get(m)
+    def get: A = m.nn.value
 
   extension [A](p: Present[A])
     /** Total after matching null first under explicit nulls. */
@@ -27,9 +27,6 @@ object Present:
   extension [A](m: Optional[A])
     def isEmpty: Boolean = m == null
     def isDefined: Boolean = m != null
-    def get: A = m match
-      case null => throw new NoSuchElementException("empty Optional")
-      case p    => p.value
 
     def fold[B](ifEmpty: => B)(f: A => B): B = m match
       case null => ifEmpty
@@ -41,8 +38,8 @@ object Present:
 
     def flatMap[B](f: A => Optional[B]): Optional[B] = fold[Optional[B]](null)(f)
     def flatten[B](using ev: A <:< Optional[B]): Optional[B] = flatMap(ev)
-    def getOrElse[B >: A](fallback: => B): B = if isEmpty then fallback else get
-    def filter(p: A => Boolean): Optional[A] = if isEmpty || p(get) then m else null
+    def getOrElse[B >: A](fallback: => B): B = if m == null then fallback else m.value
+    def filter(p: A => Boolean): Optional[A] = if m == null || p(m.value) then m else null
     def orElse[B >: A](fallback: => Optional[B]): Optional[B] = if isEmpty then fallback else m
 
     def toResult: Result[A, Null] = m match

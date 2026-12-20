@@ -53,3 +53,16 @@ is necessary. Capture checking alone does not enable experimental APIs.
   - Optional JVM bytecode optimization (`-opt` / `-opt-inline`): For JVM applications that also want bytecode-level inlining of non-`inline` methods, downstream builds can opt in `-opt` and `-opt-inline:redef.modules` (e.g., `-opt-inline:redef.data.**`).
   - `redef` does not require `-opt-inline` by default because TASTy `inline` already handles the primary hot paths cleanly across all three backends.
 - Value-semantic errors: In stable algebraic APIs, prefer errors with value semantics so that equivalent failures compare equal. Use exception objects primarily at boundaries where `redef` interacts with external runtimes or libraries that throw exceptions.
+
+### Prefer using Type class witnesses and `Self`
+
+Use `type Self` to name the type that an instance acts on. For example, `String is Semigroup` fixes `Self` to `String`. A context bound makes the instance available through the type parameter:
+
+```scala
+import redef.typeclass.Semigroup
+
+def append[A: Semigroup](x: A, y: A): A = A.combine(x, y)
+def instance[A: Semigroup as sg]: A is Semigroup = sg
+```
+
+Name the witness with `as` when you pass or return the instance itself. When two instances must agree on an associated type, express that constraint directly, as in `[A: Parser, B: Parser { type Input = A.Input }]`.

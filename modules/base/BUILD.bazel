@@ -9,7 +9,7 @@ TEST_SCALACOPTS = CHECKED_LANGUAGE + [
 
 scala_library(
     name = "redef",
-    srcs = glob(["src/**/*.scala"]),
+    srcs = glob(["src/**/*.scala", "src-jvm/**/*.scala"]),
     scalacopts = CHECKED_LANGUAGE + [
         "-Wconf:id=E092:error",
         "-explain-cyclic",
@@ -20,12 +20,10 @@ scala_library(
 scala_library(
     name = "utest_suite",
     testonly = True,
-    srcs = [
-        "test/src/redef/ResultCapture.scala",
-        "test/src/redef/ResultControlSuite.scala",
-        "test/src/redef/ResultSuite.scala",
-        "test/src/redef/ResultValuesSuite.scala",
-    ],
+    srcs = ["test-jvm/src/redef/UtestMain.scala"] + glob([
+        "test/src/redef/**/*Suite.scala",
+        "test-jvm/src/redef/**/*Suite.scala",
+    ], exclude = ["**/*ScalaCheckSuite.scala"]),
     scalacopts = TEST_SCALACOPTS,
     deps = [
         ":redef",
@@ -45,7 +43,7 @@ java_test(
 scala_library(
     name = "scalacheck_suite",
     testonly = True,
-    srcs = glob(["test/src/redef/*Properties.scala"]),
+    srcs = glob(["test/src/**/*Properties.scala", "test-jvm/src/**/*Properties.scala"]),
     scalacopts = TEST_SCALACOPTS,
     deps = [
         ":redef",
@@ -57,7 +55,7 @@ scala_library(
 java_test(
     name = "scalacheck_test",
     size = "small",
-    main_class = "ScalaCheckMain",
+    main_class = "JvmProperties",
     use_testrunner = False,
     runtime_deps = [":scalacheck_suite"],
 )
@@ -65,6 +63,6 @@ java_test(
 filegroup(
     name = "negative_compile_fixture",
     testonly = True,
-    srcs = ["test/src/redef/try/TryCaptureTest.scala"],
+    srcs = ["test/reference/try/TryCaptureTest.scala"],
     tags = ["manual"],
 )

@@ -1,22 +1,13 @@
-import org.scalacheck.Test
-import redef.{
-  // ExperimentalResultProperties,
-  OptionalProperties,
-  ResultProperties
-  // SafeTryProperties,
-  // TryProperties
-}
+import org.scalacheck.{Properties, Test}
+import redef.*
 
-object ScalaCheckMain:
-  def main(args: Array[String]): Unit =
-    val suites = List(
-      // ExperimentalResultProperties,
-      ResultProperties,
-      OptionalProperties,
-      // TryProperties,
-      // SafeTryProperties,
-      MathProperties
-    )
+object AllProperties:
+  val shared = List(
+    MaybeProperties, OptionalProperties, ResultProperties, LogarithmsProperties,
+    FunctorProperties, HashProperties, MonoidProperties, RaiseProperties, RingProperties, SemigroupProperties
+  )
+
+  def check(suites: List[Properties]): Unit =
     val results =
       suites.flatMap(Test.checkProperties(Test.Parameters.default, _))
     val failures = results.filterNot(_._2.passed)
