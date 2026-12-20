@@ -6,6 +6,7 @@ CHECKED_LANGUAGE = [
     "-Wsafe-init",
     "-Yexplicit-nulls",
     "-language:experimental.captureChecking",
+    "-language:experimental.separationChecking",
     "-language:experimental.erasedDefinitions",
     "-language:experimental.pureFunctions",
     "-language:experimental.modularity",

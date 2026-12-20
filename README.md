@@ -18,7 +18,8 @@ Experimental
 - [Explicit Nulls](https://www.scala-lang.org/api/current/docs/experimental/explicit-nulls.html)
 - [Modularity Improvements](https://www.scala-lang.org/api/current/docs/experimental/modularity.html)
 - [Better Support for Type Classes](https://www.scala-lang.org/api/current/docs/experimental/typeclasses.html)
-- [Capture Checking](https://www.scala-lang.org/api/current/docs/experimental/cc.html)
+- [Capture Checking](https://www.scala-lang.org/api/current/docs/experimental/capture-checking/index.html)
+  - [Separation Checking](https://www.scala-lang.org/api/current/docs/experimental/capture-checking/separation-checking.html)
 - [Inline Traits](https://scala-lang.org/api/current/docs/experimental/inline-traits.html)
 - [CanThrow Capabilities](https://www.scala-lang.org/api/current/docs/experimental/canthrow.html)
 
@@ -32,6 +33,7 @@ Mill and Bazel use Scala 3.10.0 with these compiler flags by default:
 - `-Werror`
 - `-Yexplicit-nulls`
 - `-language:experimental.captureChecking`
+- `-language:experimental.separationChecking`
 - `-language:experimental.erasedDefinitions`
 - `-language:experimental.pureFunctions`
 - `-language:experimental.modularity`

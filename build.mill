@@ -12,6 +12,7 @@ val checkedLanguage = Seq(
   "-Werror",
   "-Yexplicit-nulls",
   "-language:experimental.captureChecking",
+  "-language:experimental.separationChecking",
   "-language:experimental.erasedDefinitions",
   "-language:experimental.pureFunctions",
   "-language:experimental.modularity",
