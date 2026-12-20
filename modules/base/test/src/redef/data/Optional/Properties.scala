@@ -60,11 +60,11 @@ object OptionalProperties extends Properties("Optional"):
       val pair = ref.zip(other)
       val triple = ref.map(x => (x, s, x.toLong + 1))
       val (a, b) = pair.unzip
-      val (x, y, z) = triple.unzip3
+
       m.orElse(optional(other)) == optional(ref.orElse(other)) &&
       m.zip(optional(other)) == optional(pair) &&
       optional(pair).unzip == (optional(a), optional(b)) &&
-      optional(triple).unzip3 == (optional(x), optional(y), optional(z))
+
 
   property("flatten agrees with Option") = forAll: (ref: Option[Option[Int]]) =>
     optional(ref.map(x => optional(x))).flatten == optional(ref.flatten)

@@ -2,6 +2,7 @@ package redef.typeclass
 
 import scala.collection.mutable
 import scala.caps.unsafe
+import scala.reflect.ClassTag
 
 /**
  * An associative binary operation on `Self`.
@@ -9,13 +10,14 @@ import scala.caps.unsafe
  * **Satisfies: Semigroup**
  * - Associativity: `combine(combine(x, y), z) == combine(x, combine(y, z))`
  *
- * Instances for collection-like types (`List`, `Vector`, `Seq`, `Set`, `String`) also
+ * Instances for collection-like types (`List`, `Vector`, `IArray`, `Seq`, `Set`, `String`) also
  * override [[newBuilder]] so multi-step accumulation (`Result.traverse`, `Result.sequence`,
  * `Result.accumulate`) runs in O(n) instead of repeated O(n²) left-associated `++`.
  */
 trait Semigroup:
   self =>
   type Self
+
   def combine(x: Self, y: Self): Self
 
   /**
@@ -25,14 +27,14 @@ trait Semigroup:
    * with a linear-time mutable builder.
    */
   def newBuilder(first: Self): Semigroup.Builder[Self]^{self} =
-    new Semigroup.Builder[Self]:
-      // Only this builder mutates the slot. It stores the same Self values that result() exposes.
+    new Semigroup.Builder[Self] {
       @unsafe.untrackedCaptures
       private var acc: Self = first
 
       def addOne(a: Self): Unit = acc = combine(acc, a)
 
       def result(): Self = acc
+    }
 
   /**
    * Combines a non-empty sequence of values in order.
@@ -94,6 +96,18 @@ object Semigroup extends LowPrioritySemigroupInstances:
         private val buf: mutable.Builder[A, Vector[A]] = Vector.newBuilder[A] ++= first
         def addOne(a: Vector[A]): Unit = buf ++= a
         def result(): Vector[A] = buf.result()
+
+  given iarraySemigroup: [A: ClassTag] => IArray[A] is Monoid:
+    import unsafe.unsafeAssumePure
+    // Only the fresh backing array is tracked. No mutable alias escapes these operations.
+    def empty: IArray[A] = IArray.empty[A].unsafeAssumePure
+    def combine(x: IArray[A], y: IArray[A]): IArray[A] = (x ++ y).unsafeAssumePure
+
+    override def newBuilder(first: IArray[A]): Builder[IArray[A]] =
+      new Builder[IArray[A]]:
+        private val buf: mutable.ArrayBuffer[A] = mutable.ArrayBuffer.empty[A] ++= first.iterator
+        def addOne(a: IArray[A]): Unit = buf ++= a.iterator
+        def result(): IArray[A] = IArray.from(buf).unsafeAssumePure
 
   given setSemigroup: [A] => Set[A] is Monoid:
     def empty: Set[A] = Set.empty

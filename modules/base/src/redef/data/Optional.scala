@@ -12,16 +12,16 @@ object Present:
   private val presentNull = Valid(null)
 
 
+  extension [A](p: Present[A])
+    protected[data] def value: A = p match
+      case tag: Valid => tag.inner.asInstanceOf[A]
+      case other      => other.asInstanceOf[A]
+
+
   def apply[A](value: A): Present[A] = value.asInstanceOf[AnyRef | Null] match
     case null       => presentNull
     case tag: Valid => Valid(tag)
     case other      => other
-
-  extension [A](p: Present[A])
-    def value: A = p match
-      case tag: Valid => tag.inner.asInstanceOf[A]
-      case other      => other.asInstanceOf[A]
-
 
   def unapply[A](m: Optional[A]): View[A] =
     new View(m)
@@ -56,6 +56,7 @@ end Present
 type Optional[+A] = Present[A] | Null
 
 object Optional:
+  import Present.value
 
   given [A, B] => CanEqual[A, B] => CanEqual[Optional[A], Optional[B]] = CanEqual.derived
   given left: [A, B] => CanEqual[A, B] => CanEqual[Optional[A], B] = CanEqual.derived
@@ -131,7 +132,7 @@ object Optional:
     def collect[B](pf: PartialFunction[A, B]^): Optional[B] =
       if opt == null
       then null
-      else pf.andThen(Present(_)).applyOrElse(m.value, _ => null)
+      else pf.andThen(Present(_)).applyOrElse(opt.value, _ => null)
 
     def zip[B](that: Optional[B]): Optional[(A, B)] =
       if opt == null || that == null
@@ -145,15 +146,6 @@ object Optional:
         val (b, c) = pair(opt.value)
         (Present(b), Present(c))
 
-    def unzip3[B, C, D](
-      using triple: A <:< (B, C, D)
-    ): (Optional[B], Optional[C], Optional[D]) =
-      if opt == null
-      then
-        (null, null, null)
-      else
-        val (b, c, d) = triple(opt.value)
-        (Present(b), Present(c), Present(d))
 
     def toList: List[A] =
       if opt == null then Nil else List(opt.value)
