@@ -64,20 +64,23 @@ object RingProperties extends Properties("Ring"):
       ints.forall(x => ints.forall(y => arithmetic[Int](x, y, k, BigInt(_)))) &&
       longs.forall(x => longs.forall(y => arithmetic[Long](x, y, k, BigInt(_))))
 
-  property("custom FixedWidthInt instances need no shift implementation") =
+  property("custom FixedWidthInt instances need no saturating shift implementation") =
     val primitive = FixedWidthInt[Byte]
     val custom = new FixedWidthInt:
       type Self = Byte
       export primitive.{bits, minValue, maxValue, zero, one, plus, times, negate, +|, -|, *|}
+      export primitive.{bitNot, bitAnd, bitOr, bitXor, shiftLeft, shiftRightUnsigned, shiftRightSigned}
+      export primitive.{rotateLeft, rotateRight, countOnes, leadingZeros, trailingZeros}
 
     custom.<<|(3)(-1) == 3 && custom.<<|(1)(6) == 64 && custom.<<|(1)(7) == 127 &&
     custom.<<|(-1)(Int.MaxValue) == -128 && custom.<<|(0)(Int.MaxValue) == 0
 
   property("each parent resolves the same FixedWidthInt instance") =
-    def shared[A: {Semiring as sr, Ring as r, Wrapping as w, Saturating as s, FixedWidthInt as f}](
+    def shared[A: {Semiring as sr, Ring as r, Wrapping as w, Saturating as s, Bitwise as b, FixedWidthInt as f}](
         owner: A is FixedWidthInt, bits: Int
     ): Boolean =
-      owner.bits == bits && (sr eq owner) && (r eq owner) && (w eq owner) && (s eq owner) && (f eq owner)
+      owner.bits == bits && (sr eq owner) && (r eq owner) && (w eq owner) &&
+      (s eq owner) && (b eq owner) && (f eq owner)
 
     shared[Byte](FixedWidthInt.byteRing, 8) && shared[Short](FixedWidthInt.shortRing, 16) &&
     shared[Int](FixedWidthInt.intRing, 32) && shared[Long](FixedWidthInt.longRing, 64) &&
@@ -95,6 +98,8 @@ object RingProperties extends Properties("Ring"):
     import scala.compiletime.testing.typeChecks
     (Semiring[BigInt] eq Ring.bigIntRing) && !typeChecks("summon[BigInt is FixedWidthInt]") &&
     !typeChecks("summon[BigInt is Wrapping]") && !typeChecks("summon[BigInt is Saturating]") &&
+    !typeChecks("summon[BigInt is Bitwise]") && !typeChecks("def bad[A: Bitwise](x: A): A = x <<| 1") &&
+    !typeChecks("def bad[A: Bitwise](x: A): A = A.plus(x, x)") &&
     !typeChecks("def bad[A: Wrapping](x: A): A = x +| x") &&
     !typeChecks("def bad[A: Saturating](x: A): A = x +% x") &&
     !typeChecks("def bad[A: Saturating](x: A): A = x <<| 1")

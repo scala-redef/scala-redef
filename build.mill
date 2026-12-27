@@ -106,6 +106,7 @@ object redef extends Module:
         check("byteLiteral", raw"bipush\s+127", "ireturn")
         check("longLiteral", raw"ldc2_w\s+#\d+\s+// long 9223372036854775807[lL]", "lreturn")
         check("shortSum", "iadd", "i2s")
+        check("byteRotate", "ishl", "iushr", "ior", "i2b")
         for method <- Seq("intWrap", "importedIntWrap") do
           check(method, "iadd", "imul", "isub", "ineg")
         check("longWrap", "ladd", "lmul", "lsub", "lneg")

@@ -4,7 +4,8 @@ import redef.*
 object AllProperties:
   val shared = List(
     MaybeProperties, OptionalProperties, ResultProperties, LogarithmsProperties,
-    FunctorProperties, HashProperties, MonoidProperties, RaiseProperties, RingProperties, SemigroupProperties
+    BitwiseProperties, FunctorProperties, HashProperties, MonoidProperties,
+    RaiseProperties, RingProperties, SemigroupProperties
   )
 
   def check(suites: List[Properties]): Unit =
