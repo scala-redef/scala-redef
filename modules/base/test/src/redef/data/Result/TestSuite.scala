@@ -54,7 +54,7 @@ object ResultTestSuite extends TestSuite:
       assert(joined.asInstanceOf[AnyRef] eq original)
 
     test("map and mapErr allocate fresh wrappers with value equality"):
-      final case class Value(n: Int)
+      final case class Value(n: Int) derives CanEqual
       val value = Value(1)
       val replacement = Value(1)
       val good: Result[Value, Value] = Ok(value)

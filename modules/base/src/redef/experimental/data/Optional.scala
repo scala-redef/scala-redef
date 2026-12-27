@@ -12,6 +12,9 @@ type Optional[+A] = Present[A] | Null
 
 @experimental
 object Present:
+  inline given CanEqual[Optional[Any], Null] = CanEqual.derived
+  inline given CanEqual[Null, Optional[Any]] = CanEqual.derived
+
   def apply[A](value: A): Present[A] = Ok(value)
 
   // Accept the whole union so Scala infers A before narrowing the selector.
@@ -54,6 +57,7 @@ object Optional:
 
   /** Normalize nullable inputs. Use Present(value) to preserve a present null. */
   def apply[A](value: A | Null): Optional[A] =
+    inline given CanEqual[A | Null, Null] = CanEqual.derived
     if value == null then empty else Present(value)
 
   inline def when[A](cond: Boolean)(value: => A): Optional[A] =

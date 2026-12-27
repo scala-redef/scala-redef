@@ -63,7 +63,8 @@ object Optional:
   given right: [A, B] => CanEqual[A, B] => CanEqual[A, Optional[B]] = CanEqual.derived
 
   def apply[A](value: A | Null): Optional[A] =
-      if value == null then null else Present(value)
+    inline given CanEqual[A | Null, Null] = CanEqual.derived
+    if value == null then null else Present(value)
 
   inline def empty[A]: Optional[A] =
     null
@@ -126,7 +127,7 @@ object Optional:
     inline def forall(inline p: A => Boolean): Boolean =
       opt == null || p(opt.value)
 
-    def contains[B >: A](elem: B): Boolean =
+    inline def contains[B](elem: B)(using inline ev: CanEqual[A, B]): Boolean =
       opt != null && opt.value == elem
 
     def collect[B](pf: PartialFunction[A, B]^): Optional[B] =

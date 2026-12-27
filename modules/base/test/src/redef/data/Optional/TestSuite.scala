@@ -26,7 +26,7 @@ object OptionalTestSuite extends TestSuite:
     test("guarded comprehensions and direct style short-circuit"):
       def sum(a: Optional[Int], b: Optional[Int]): Optional[Int] =
         for x <- a if x > 0; y <- b yield x + y
-      assert(sum(Present(2), Present(3)).contains(5), sum(Present(0), Present(3)) == null)
+      assert(sum(Present(2), Present(3)) == Present(5), sum(Present(0), Present(3)) == null)
       val empty: Optional[Int] = null
       var visited = false
       val stopped = maybe:
@@ -35,4 +35,4 @@ object OptionalTestSuite extends TestSuite:
         x + 1
       val total = maybe { Present(2).? + Present(3).? }
       val nullable = maybe { Present(null).? }
-      assert(stopped == null, !visited, total.contains(5), nullable.toOption == Some(null))
+      assert(stopped == null, !visited, total == Present(5), nullable.toOption == Some(null))

@@ -37,7 +37,7 @@ object ResultProperties extends Properties("Result"):
       // Product associativity and coherence with ap & map2
       val prodAssoc =
         a.product(b).product(c).map { case ((x, y), z) => (x, (y, z)) } == a.product(b.product(c))
-      val prodCoherent = a.product(b) == b.ap(a.map(x => y => (x, y)))
+      val prodCoherent = a.product(b) == b.ap(a.map(x => (y: Int) => (x, y)))
       val map2Coherent =
         a.map2(b)(_ + _) == a.product(b).map((x, y) => x + y) &&
         Result.map2(a, b)(_ + _) == a.map2(b)(_ + _)
@@ -84,7 +84,9 @@ object ResultProperties extends Properties("Result"):
       def second(n: Long): Result[String, Byte] = Result.from(g(n))
       val left = r.andThenUnion(first).andThenUnion(second)
       val right = r.andThenUnion(n => first(n).andThenUnion(second))
-      val expected: Either[String | Boolean | Byte, String] = a.flatMap(f).flatMap(g)
+      type Error = String | Boolean | Byte
+      given CanEqual[Error, Error] = CanEqual.derived
+      val expected: Either[Error, String] = a.flatMap(f).flatMap(g)
       left.toEither == expected && right.toEither == expected
 
   property("zip and product accumulate like traverseAll") =
@@ -220,6 +222,7 @@ object ResultProperties extends Properties("Result"):
 
   property("Union variants agree with base ops in value while preserving union types") = forAll:
     (a: Result[Int, String], b: Result[Long, Boolean], p: Int => Boolean) =>
+      given CanEqual[String | Boolean, String | Boolean] = CanEqual.derived
       val nested: Result[Result[Long, Boolean], String] = a.map(_ => b)
       val optNested: Result[Option[Int], String] = a.map(n => if p(n) then Some(n) else None)
       a.andThenUnion(_ => b) == a.andThen[Long, String | Boolean](_ => b) &&
@@ -250,6 +253,8 @@ object ResultProperties extends Properties("Result"):
 
   property("opt-in BoxedEquality agrees with boxed payload equality and hash lookup") =
     import Result.Conversions.BoxedEquality.{*, given}
+    type Key = BoxedResult[Any, Any]
+    given CanEqual[Key, Key] = CanEqual.derived
     val payloads = List[Any](
       null,
       Double.NaN,

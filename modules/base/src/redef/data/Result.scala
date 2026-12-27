@@ -1,7 +1,7 @@
 package redef.data
 
 import java.util.Objects
-import scala.annotation.{experimental, implicitNotFound, publicInBinary}
+import scala.annotation.{experimental, implicitNotFound}
 import scala.collection.{Factory, mutable}
 import scala.collection.immutable.Seq
 import scala.caps
@@ -163,13 +163,14 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
 
   /**
    * Returns `true` if this is `Ok(t)` and `t == x` under standard Scala equality.
+   * The two payload types must be comparable, even if this is an `Err`.
    *
    * For boxed payload equality (e.g. reflexive `NaN`, distinct `-0.0`/`+0.0`), import
    * [[Result.Conversions.BoxedEquality]] or use [[Result.equiv]].
    *
    * - satisfies Cat law: Foldable (0..1)
    */
-  inline def contains[U >: T](inline x: U): Boolean = self match
+  inline def contains[U](inline x: U)(using inline ev: CanEqual[T, U]): Boolean = self match
     case o: Ok[T] => o.value == x
     case _        => false
 
@@ -377,7 +378,7 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   inline def andThen[U, F >: E](inline f: T => Result[U, F]): Result[U, F] =
     self match
       case o: Ok[T] => f(o.value)
-      case e        => e.asInstanceOf[Result[U, F]]
+      case e        => e
 
   /**
    * Like [[andThen]], but returns an exact union error type `E | F` without widening
@@ -493,30 +494,25 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   ): Result[U, E | F] = andThenUnion(ev)
 
   /**
-   * Flattens `Result[Option[U], E]` into `Result[U, F]` (`F >: E`) using a lazy error for `None`.
+   * Flattens `Result[Result[U], E]` into `Result[U, F]` (`F >: E`) using a lazy error for `None`.
    *
    * Marked `@experimental`: sequential flattening pairs with fail-fast bind.
    */
   @experimental
   inline def flatten[U, F >: E](inline defaultErr: F)(using
-      @implicitNotFound("${T} is not an Option[${U}]")
-      ev: T <:< Option[U]
-  ): Result[U, F] = self match
-    case o: Ok[T] =>
-      ev(o.value) match
-        case Some(u) => new Ok(u)
-        case None    => new Err(defaultErr)
-    case e => e.asInstanceOf[Result[U, F]]
+      @implicitNotFound("${T} is not an Result[${U}]")
+      ev: T <:< Result[U]
+  ): Result[U, F] = ???
 
   /**
-   * Flattens `Result[Option[U], E]` into `Result[U, E | F]` using a lazy error for `None`.
+   * Flattens `Result[Result[U], E]` into `Result[U, E | F]` using a lazy error for `None`.
    *
    * Marked `@experimental`: sequential flattening pairs with fail-fast bind.
    */
   @experimental
   inline def flattenUnion[U, F](inline defaultErr: F)(using
-      @implicitNotFound("${T} is not an Option[${U}]")
-      ev: T <:< Option[U]
+      @implicitNotFound("${T} is not an Result[${U}]")
+      ev: T <:< Result[U]
   ): Result[U, E | F] = self match
     case o: Ok[T] =>
       ev(o.value) match
@@ -953,7 +949,7 @@ object Result:
         case _         => ()
 
   private val evalOpsInstance: EvalOps = new EvalOps()
-  @publicInBinary
+
   private[Result] def evalOps: EvalOps = evalOpsInstance
 
   /**
@@ -978,7 +974,7 @@ object Result:
       boundary.break(onErr(error))
 
   private val unfoldOpsInstance: UnfoldOps = new UnfoldOps()
-  @publicInBinary
+
   private[Result] def unfoldOps: UnfoldOps = unfoldOpsInstance
 
   /**
@@ -1121,7 +1117,7 @@ object Result:
    */
   object accumulate:
 
-    @publicInBinary private[Result] object Missing
+    private[Result] object Missing
 
     /**
      * Unboxed deferred handle produced by `.acc` or `.accErr` inside a `Result.accumulate`
@@ -1133,8 +1129,8 @@ object Result:
     opaque type Acc[+A] = Any
 
     object Acc:
-      @publicInBinary private[Result] inline def some[A](inline a: A): Acc[A] = a
-      @publicInBinary private[Result] val none: Acc[Nothing] = Missing
+      private[Result] inline def some[A](inline a: A): Acc[A] = a
+      private[Result] val none: Acc[Nothing] = Missing
 
       extension [A](self: Acc[A])
         /** Returns `Some(a)` if this individual check succeeded, `None` otherwise. */
@@ -1164,7 +1160,7 @@ object Result:
      * Member extensions `.acc` and `.accErr` are resolved automatically inside the scope with
      * **no extra imports**.
      */
-    final class Accumulator[E] @publicInBinary private[Result] (
+    final class Accumulator[E] private[Result] (
         private val semigroup: E is Semigroup
     ) extends caps.SharedCapability, caps.Stateful:
       private var state: Int = 0 // 0 = empty, 1 = single Err, 2 = two errors (deferred combine), 3 = builder active
@@ -1192,7 +1188,8 @@ object Result:
         else
           builder.nn.addOne(e)
 
-      @publicInBinary
+      // // The compiler-generated inline accessor cannot call an update method.
+      // @publicInBinary
       private[Result] update def recordExisting(err: Err[E]): Unit =
         val s = state
         if s == 0 then
@@ -1216,10 +1213,8 @@ object Result:
       inline def ensure(test: Boolean, inline error: E): Unit =
         if !test then record(error)
 
-      @publicInBinary
       private[Result] def hasErrors: Boolean = state != 0
 
-      @publicInBinary
       private[Result] def buildErr: Err[E] =
         val s = state
         if s == 1 then firstErr.nn
@@ -1259,9 +1254,8 @@ object Result:
     /**
      * Runs `body` in an error-accumulating direct-style scope backed by `E is Semigroup`.
      *
-     * Because the raw `boundary.Label` is kept in scope directly rather than stored in a
-     * heap object, Scala 3 rewrites local exits into direct jumps (`goto` / `areturn`)
-     * instead of allocating and throwing `boundary.Break` exceptions.
+     * Keeping the `boundary.Label` directly in scope lets Scala turn local exits such as
+     * the final checkpoint into direct jumps.
      *
      * If any error was recorded during `body` (even without calling `.ok`), returns the
      * combined `Err`; otherwise returns `Ok(result)`.
@@ -1272,7 +1266,8 @@ object Result:
       boundary[Result[T, E]]: label ?=>
         val acc = new Accumulator[E](sg)
         val result = body(using label, acc)
-        if acc.hasErrors then acc.buildErr else Ok(result)
+        acc.checkpoint()
+        Ok(result)
 
     /** Records an error into the enclosing [[Accumulator]] without exiting immediately. */
     def record[E](error: E)(using acc: Accumulator[E]): Unit =

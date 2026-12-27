@@ -27,6 +27,7 @@ object ResultValuesSuite extends utest.TestSuite:
       assert(err.tapErr(tapper) == err, tapped == 2)
       assert(ok.getOrElse { tapped += 1; 2 } == 1, tapped == 2)
       assert(err.getOrElse { tapped += 1; 2 } == 2, tapped == 3)
+      given CanEqual[Int | Null, Int | Null] = CanEqual.derived
       assert(ok.orNull == 1, err.orNull == null)
 
     test("transformers"):

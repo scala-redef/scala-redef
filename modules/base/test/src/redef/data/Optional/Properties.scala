@@ -35,9 +35,11 @@ object OptionalProperties extends Properties("Optional"):
       val m = optional(ref)
       val visited = List.newBuilder[Int]
       m.foreach(visited.addOne)
+      var evaluations = 0
+      val contains = m.contains { evaluations += 1; fallback }
       m.toOption == ref && m.isEmpty == ref.isEmpty && m.nonEmpty == ref.nonEmpty &&
-      m.isDefined == ref.isDefined && ref.forall(x => m.toResult == Ok(x) && m.contains(x)) &&
-      m.contains(fallback) == ref.contains(fallback) &&
+      m.isDefined == ref.isDefined && ref.forall(x => m.toResult == Ok(x).withErr[Null] && m.contains(x)) &&
+      evaluations == 1 && contains == ref.contains(fallback) &&
       m.getOrElse(fallback) == ref.getOrElse(fallback) &&
       m.fold(fallback)(_ + 1) == ref.fold(fallback)(_ + 1) &&
       visited.result() == ref.toList && m.toList == ref.toList &&
@@ -70,6 +72,7 @@ object OptionalProperties extends Properties("Optional"):
     optional(ref.map(x => optional(x))).flatten == optional(ref.flatten)
 
   property("constructors and orNull agree with Option") = forAll: (ref: Option[String]) =>
+    given CanEqual[String | Null, String | Null] = CanEqual.derived
     val m = Optional[String](ref.orNull)
     m == optional(ref) && m.orNull == ref.orNull
 
@@ -83,10 +86,11 @@ object OptionalProperties extends Properties("Optional"):
     val absent = Optional.empty[Int]
     absent.withErr("missing") == Err("missing") &&
     absent.mapErr(_ => 42) == Err(42) && m.mapErr(_ => sys.error("unexpected error")) == Ok(x) &&
-    absent.toResult == Err(null) && m.toResult == Ok(x) &&
-    absent.toEither == Left(null) && m.toEither == Right(x) && m.toOption == Some(x)
+    absent.toResult == Err(null) && m.toResult == Ok(x).withErr[Null] &&
+    absent.toEither == Left(null) && m.toEither == Right[Null, Int](x) && m.toOption == Some(x)
 
   property("only apply collapses a null payload") = Prop:
+    given CanEqual[String | Null, String | Null] = CanEqual.derived
     val payload: String | Null = null
     val wrapped: Optional[String | Null] = Present(payload)
     Some(payload).toMaybe.toOption == Some(null) && wrapped.toEither == Right(null) &&
@@ -110,17 +114,18 @@ object OptionalProperties extends Properties("Optional"):
   property("ordinary optional layers share the payload key after widening") = Prop:
     val one: Optional[Any] = Present("x")
     val two: Optional[Any] = Present(Present("x"))
-    Set[Any]("x", one, two).size == 1 && one.toResult == two.toResult
+    Set[Any]("x", one, two).size == 1 && one.toResult.equals(two.toResult)
 
   property("Present reflects equality and preserves distinct nullable layers") = Prop:
+    val same = Equiv.universal[Any]
     val xs = List[Any](null, "x", Present(null), Present("x"), Present(Present(null)))
     val ms: List[Optional[Any]] = Optional.empty[Any] :: xs.map(Present(_))
-    ms.toSet.size == xs.toSet.size + 1 && ms.forall(m => m.flatMap(x => Present(x)) == m) &&
+    ms.toSet.size == xs.toSet.size + 1 && ms.forall(m => same.equiv(m.flatMap(x => Present(x)), m)) &&
     xs.forall: a =>
       xs.forall: b =>
         val x = Present(a)
         val y = Present(b)
-        (x == y) == (a == b) && (x != y || x.## == y.##)
+        same.equiv(x, y) == same.equiv(a, b) && (!same.equiv(x, y) || x.## == y.##)
 
   property("floating point payloads keep their values under Scala equality") = Prop:
     val pos = Optional(0.0)

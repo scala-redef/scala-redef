@@ -10,4 +10,4 @@ object MaybeProperties extends Properties("Maybe"):
     val widened: Just[Any] = just
     val value: Maybe[String] = just
     val maybe: Maybe[Any] = value
-    widened.value == s && maybe == Just(s)
+    s.equals(widened.value) && Just(s).equals(maybe)

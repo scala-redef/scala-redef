@@ -17,24 +17,30 @@ object TryProperties extends Properties("Try"):
     val ref = r.to[scala.util.Try[Int]]
     val back: Try[Int] = Result.from(ref)
     val observed = try r.get == x && !fail catch case e: Throwable => fail && (e eq error)
-    calls == 1 && observed && back == r && ref == (if fail then scala.util.Failure(error) else scala.util.Success(x))
+    val roundTrip =
+      if fail then (ref.failed.get eq error) && back.errOption.exists(_ eq error)
+      else ref.get == x && back.contains(x)
+    calls == 1 && observed && roundTrip
 
   property("failed always produces a Throwable") = forAll: (x: Int) =>
-    failedValue.failed == Ok(error) && Try(x).failed.errOption.exists(_.isInstanceOf[UnsupportedOperationException])
+    failedValue.failed.exists(_ eq error) && Try(x).failed.errOption.exists(_.isInstanceOf[UnsupportedOperationException])
 
   property("filter and collect evaluate guards once") = forAll: (x: Int, accept: Boolean) =>
     val calls = List.newBuilder[Int]
     val r = Try(x)
     val filtered = r.filter(_ => accept)
     val collected = r.collect { case n if { calls += n; accept } => n.toString }
-    calls.result() == List(x) && (if accept then filtered == r && collected == Ok(x.toString)
+    calls.result() == List(x) && (if accept then filtered.contains(x) && collected.contains(x.toString)
       else List(filtered, collected).forall(_.errOption.exists(_.isInstanceOf[NoSuchElementException])))
 
   property("non-fatal callbacks become failures and errors short circuit") =
     val r = Try(1)
-    r.filter(_ => throw error) == failedValue && r.collect { case _ => throw error } == failedValue &&
-    failedValue.filter(_ => sys.error("unexpected")) == failedValue &&
-    failedValue.collect { case _ => sys.error("unexpected") } == failedValue
+    List(
+      r.filter(_ => throw error),
+      r.collect { case _ => throw error },
+      failedValue.filter(_ => sys.error("unexpected")),
+      failedValue.collect { case _ => sys.error("unexpected") }
+    ).forall(_.errOption.exists(_ eq error))
 
   property("chained guards are lazy and short circuit") = forAll: (x: Int, accept: Boolean) =>
     var calls = 0
@@ -44,7 +50,7 @@ object TryProperties extends Properties("Try"):
     val bound = view.flatMap(n => Try(n + 1))
     var seen = List.empty[Int]
     view.foreach(n => seen = n :: seen)
-    initial == 0 && (if accept then calls == 3 && mapped == Ok(x + 1) && bound == mapped && seen == List(x)
+    initial == 0 && (if accept then calls == 3 && mapped.contains(x + 1) && bound.contains(x + 1) && seen == List(x)
       else calls == 0 && mapped.isErr && bound.isErr && seen.isEmpty)
 
   property("control exceptions escape") =

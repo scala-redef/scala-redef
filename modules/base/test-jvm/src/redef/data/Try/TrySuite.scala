@@ -16,14 +16,14 @@ object TrySuite extends TestSuite:
       assert(Try.catchException { case e => e }(1) == Ok(1))
       assert(Try.catchException { case e: Exception =>
         e
-      }(failure.get) == Err(ex))
+      }(failure.get).errOption.exists(_ eq ex))
       assert(Try(Try.catchException { case NoLog =>
         1
-      }(failure.get)) == Err(ex))
+      }(failure.get)).errOption.exists(_ eq ex))
 
     test("catching"):
       val ex = new Exception("bleh")
-      assert(Try(1) == Ok(1), Try(scala.util.Failure(ex).get) == Err(ex))
+      assert(Try(1) == Ok(1), Try(scala.util.Failure(ex).get).errOption.exists(_ eq ex))
       val fatal = new InterruptedException("fatal")
       try
         Try(scala.util.Failure(fatal).get)
@@ -39,21 +39,21 @@ object TrySuite extends TestSuite:
       val exc = new Exception("bleh")
       assert(
         Ok(1).to[ScalaTry[Int]].get == 1,
-        Err(exc).to[ScalaTry[Int]] == Failure(exc)
+        Err(exc).to[ScalaTry[Int]].failed.get eq exc
       )
 
     test("Result.from on Try"):
       import Try.given
       val exc = new Exception("bleh")
       assert(Result.from(Success(1)) == ok)
-      assert(Result.from(Failure(exc): ScalaTry[Int]) == Err(exc))
+      assert(Result.from(Failure(exc): ScalaTry[Int]).errOption.exists(_ eq exc))
 
     test("FromScala conversions"):
       import Try.FromScalaTry.given
       val exc = new Exception("bleh")
       val success: Result[Int, Throwable] = Success(1): ScalaTry[Int]
       val failure: Result[Int, Throwable] = Failure(exc): ScalaTry[Int]
-      assert(success == ok, failure == Err(exc))
+      assert(success == ok, failure.errOption.exists(_ eq exc))
 
     test("FromOption conversion"):
       import Try.FromOption.given

@@ -24,13 +24,14 @@ object SafeTryProperties extends Properties("SafeTry"):
     val inferred = SafeTry { calls += 1; checked(n) }
     val precise: SafeTry[Int, First] = inferred
     val widened: SafeTry[Any, Exception] = precise
-    calls == 1 && widened.toResult == (if n < 0 then Err(first) else Ok(n))
+    val result = widened.toResult
+    calls == 1 && (if n < 0 then result.errOption.exists(_ eq first) else result.toOption.contains(n))
 
   property("generic forwarding respects both members of a checked union") =
     type Errors = First | Second
-    attempt[Errors](checked(-1)).toResult == Err(first) &&
-    attempt[Errors](throw second).toResult == Err(second) &&
-    attempt[Errors](checked(1)).toResult == Ok(1)
+    attempt[Errors](checked(-1)).toResult.errOption.exists(_ eq first) &&
+    attempt[Errors](throw second).toResult.errOption.exists(_ eq second) &&
+    attempt[Errors](checked(1)).toResult.contains(1)
 
   property("an outer handler keeps its own capability") =
     try
@@ -62,9 +63,8 @@ object SafeTryProperties extends Properties("SafeTry"):
       SafeTry[Int, IllegalArgumentException](throw other)
       false
     catch case e: IllegalStateException => e eq other
-    escaped && success.toResult == Ok(42) && failure.toResult == Err(error) &&
-    success == SafeTry.ok[Int, IllegalArgumentException](42) &&
-    failure == SafeTry.failure[Int, IllegalArgumentException](error)
+    escaped && List(success, SafeTry.ok[Int, IllegalArgumentException](42)).forall(_.toResult.contains(42)) &&
+    List(failure, SafeTry.failure[Int, IllegalArgumentException](error)).forall(_.toResult.errOption.exists(_ eq error))
 
   property("SafeTry distinguishes a union from its common supertype") =
     type Errors = IllegalArgumentException | ArithmeticException
@@ -74,5 +74,5 @@ object SafeTryProperties extends Properties("SafeTry"):
       SafeTry[Int, Errors](throw other)
       false
     catch case e: IllegalStateException => e eq other
-    escaped && SafeTry[Int, Errors](throw error).toResult == Err(error) &&
-    SafeTry[Int, Errors](throw second).toResult == Err(second)
+    escaped && SafeTry[Int, Errors](throw error).toResult.errOption.exists(_ eq error) &&
+    SafeTry[Int, Errors](throw second).toResult.errOption.exists(_ eq second)

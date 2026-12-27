@@ -9,7 +9,7 @@ private[redef] final class BooleanMonadProperties[M](
     pure: Boolean => M,
     map: (M, Boolean => Boolean) => M,
     bind: (M, Boolean => M) -> M
-) extends Laws:
+)(using CanEqual[M, M]) extends Laws:
   private val bits = List(false, true)
   private def tables[A](outputs: List[A]): List[Boolean -> A] =
     for a <- outputs; b <- outputs yield (x: Boolean) => if x then b else a

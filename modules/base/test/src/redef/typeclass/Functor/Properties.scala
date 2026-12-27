@@ -10,7 +10,9 @@ object FunctorProperties extends Properties("Functor"):
 
   property("Functor identity and composition, Filterable composition and Zip alignment") = forAll:
     (xs: List[Int], ys: List[String], o: Option[Int]) =>
-      def laws[F[_]: {Filterable, Zip}](a: F[Int], b: F[String], paired: F[(Int, String)]): Boolean =
+      def laws[F[_]: {Filterable, Zip}](a: F[Int], b: F[String], paired: F[(Int, String)])(using
+          CanEqual[F[Int], F[Int]], CanEqual[F[String], F[String]], CanEqual[F[(Int, String)], F[(Int, String)]]
+      ): Boolean =
         strict(a)(identity) == a && strict(strict(a)(_ + 1))(_.toString) == strict(a)(x => (x + 1).toString) &&
         a.filter(_ > 0).filter(_ % 2 == 0) == a.filter(x => x > 0 && x % 2 == 0) && a.zip(b) == paired
       def optional[A](x: Option[A]): Optional[A] = x.fold(Optional.empty[A])(Present(_))

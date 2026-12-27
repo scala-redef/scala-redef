@@ -13,12 +13,14 @@ val checkedLanguage = Seq(
   "-Wsafe-init",
   "-Werror",
   "-Yexplicit-nulls",
+  "-language:strictEquality",
   "-language:experimental.captureChecking",
   "-language:experimental.separationChecking",
   "-language:experimental.modularity",
   "-language:experimental.erasedDefinitions",
   "-language:experimental.pureFunctions",
   "-language:experimental.inlineTraits",
+  "-language:experimental.specializedTraits",
   "-language:experimental.saferExceptions",
 )
 
@@ -83,11 +85,41 @@ object redef extends Module:
             s"$source: expected $expected, got $actual\n${result.err.text()}")
       }
 
+      // Inspect a separately compiled caller: correct results alone cannot detect lost inlining.
+      def checkArithmetic = Task {
+        val probe = test.compile().classes.path / "redef" / "math" / "ArithmeticProbe$.class"
+        val javap = os.Path(sys.props("java.home")) / "bin" / "javap"
+        val lines = os.proc(javap, "-c", probe).call().out.lines()
+        val instruction = raw"\s*\d+:\s+(.+)".r
+
+        def check(method: String, expected: String*): Unit =
+          val body = lines.dropWhile(!_.contains(s" $method(")).takeWhile(_.trim.nonEmpty)
+          val ops = body.collect { case instruction(op) => op.trim }
+          val detail = s"ArithmeticProbe.$method:\n${body.mkString("\n")}"
+          require(ops.nonEmpty, s"Missing bytecode for $detail")
+          require(!ops.exists(_.startsWith("invoke")), s"Unexpected call in $detail")
+          // An unfolded clamp also loads the bound. A folded literal only loads and returns it.
+          if method.endsWith("Literal") then require(ops.size == 2, s"Expected a folded literal in $detail")
+          for pattern <- expected do
+            require(ops.exists(_.matches(pattern)), s"Missing $pattern in $detail")
+
+        check("byteLiteral", raw"bipush\s+127", "ireturn")
+        check("longLiteral", raw"ldc2_w\s+#\d+\s+// long 9223372036854775807[lL]", "lreturn")
+        check("shortSum", "iadd", "i2s")
+        for method <- Seq("intWrap", "importedIntWrap") do
+          check(method, "iadd", "imul", "isub", "ineg")
+        check("longWrap", "ladd", "lmul", "lsub", "lneg")
+      }
+
       object test extends BaseTests:
         def sources = Task.Sources(this.moduleDir / "src", JvmBase.this.moduleDir / "test-jvm" / "src")
         override def compile = Task {
           checkNegative()
           super.compile()
+        }
+        override def testClasspath = Task {
+          checkArithmetic()
+          super.testClasspath()
         }
 
     object js extends BaseModule with ScalaJSModule:

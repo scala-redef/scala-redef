@@ -12,7 +12,7 @@ import utest.*
 // Adapted from lampepfl/steps result tests (Apache-2.0), using redef's error projections.
 object ResultControlSuite extends TestSuite:
   private case object NoLog
-  private case class LogError(cause: NoLog.type)
+  private case class LogError(cause: NoLog.type) derives CanEqual
   private given Conversion[NoLog.type, LogError] = LogError(_)
 
   private def log2(n: Int): Result[Int, LogError] = Result[Int, LogError]:
@@ -37,7 +37,7 @@ object ResultControlSuite extends TestSuite:
       case h :: t => loop(f(acc, h).bind, t)
     loop(initial, xs)
 
-  private case class AnyErr(error: Any)
+  private case class AnyErr(error: Any) derives CanEqual
   private type Anyhow[T] = Result[T, AnyErr]
   private inline def anyhow[T](
       inline body: (Label[Anyhow[T]], Result.EvalOps) ?=> T
@@ -50,7 +50,7 @@ object ResultControlSuite extends TestSuite:
       else loop(current + 1)
     loop(0)
 
-  private enum Tree[+A]:
+  private enum Tree[+A] derives CanEqual:
     case Leaf(value: A)
     case Node(value: A, children: List[Tree[A]])
 
@@ -72,7 +72,7 @@ object ResultControlSuite extends TestSuite:
       case e: Err[E] => breakErr(e)
     s"Outer($value)"
 
-  private case class CheckErr(message: String, index: Int)
+  private case class CheckErr(message: String, index: Int) derives CanEqual
   private class Checker(input: String) extends caps.Mutable:
     private var index = 0
     private update def expect(c: Char): Result[Unit, CheckErr] = Result.task[CheckErr]:
@@ -119,7 +119,7 @@ object ResultControlSuite extends TestSuite:
       assert(lifted == Ok(1), result == Ok(1))
 
     test("scoping 2"):
-      case class Bar(x: Int)
+      case class Bar(x: Int) derives CanEqual
       case class Foo(x: Int)
       val result = Result[Int, Bar]: (outer, _) ?=>
         val inner = Result[String, Foo]:

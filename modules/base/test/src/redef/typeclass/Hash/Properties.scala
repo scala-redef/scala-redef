@@ -17,10 +17,12 @@ object HashProperties extends Properties("Hash"):
     val other: Result[Int, String] = Err("bad")
     r != other && r.boxedKey != other.boxedKey && m == (Just(1): Maybe[Int]) &&
     o != Optional.empty[Int] && Present(1) != Present(2) && Just(1) != Just(2) &&
+    r.contains(1L) && o.contains(1L) &&
     !Hash[Result[Int, String]].equiv(r, other)
 
   property("Hash defaults to Scala equality and ## across numeric representations") = forAll: (x: Int) =>
-    val h = Hash[AnyVal]
+    given CanEqual[Int | Long, Int | Long] = CanEqual.derived
+    val h = Hash[Int | Long]
     h.equiv(x, x.toLong) && h.hash(x) == x.## && h.hash(x.toLong) == h.hash(x)
 
   property("Hash shares equality with Equiv and hashing with Hashing") = forAll: (s: String) =>

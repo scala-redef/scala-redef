@@ -1,6 +1,8 @@
 object Logarithms {
   opaque type Logarithm = Double
   object Logarithm {
+    given CanEqual[Logarithm, Logarithm] = CanEqual.derived
+
     // These are the two ways to lift to the Logarithm type
     def apply(d: Double): Logarithm = math.log(d)
     def safe(d: Double): Option[Logarithm] =

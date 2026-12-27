@@ -5,11 +5,13 @@ CHECKED_LANGUAGE = [
     "-preview",
     "-Wsafe-init",
     "-Yexplicit-nulls",
+    "-language:strictEquality",
     "-language:experimental.captureChecking",
     "-language:experimental.separationChecking",
     "-language:experimental.modularity",
     "-language:experimental.erasedDefinitions",
     "-language:experimental.pureFunctions",
     "-language:experimental.inlineTraits",
+    "-language:experimental.specializedTraits",
     "-language:experimental.saferExceptions",
 ]

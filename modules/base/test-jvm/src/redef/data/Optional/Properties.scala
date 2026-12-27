@@ -17,4 +17,4 @@ object OptionalJvmProperties extends Properties("Optional JVM"):
       case Err(_: NoSuchElementException) => true
       case _                             => false
     threw && failed && absent.toResult == Err(null) && m.get == x &&
-    m.toResult == Ok(x) && m.toTry == Ok(x)
+    m.toResult == Ok(x).withErr[Null] && m.toTry == Ok(x)

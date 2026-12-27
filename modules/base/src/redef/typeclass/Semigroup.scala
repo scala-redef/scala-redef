@@ -37,31 +37,6 @@ trait Semigroup:
       def result(): Self = acc
     }
 
-  /**
-   * Combines a non-empty sequence of values in order.
-   *
-   * **Satisfies: Associativity (`combineAllOption(xs)` agrees with left-to-right `combine`)**
-   */
-  def combineAllOption(xs: IterableOnce[Self]^): Option[Self] =
-    val it = xs.iterator
-    if !it.hasNext then
-      None
-    else
-      val b = newBuilder(it.next())
-      while it.hasNext do b.addOne(it.next())
-      Some(b.result())
-
-sealed trait LowPrioritySemigroupInstances:
-
-  given seqSemigroup: [A] => Seq[A] is Monoid:
-    def empty: Seq[A] = Seq.empty
-    def combine(x: Seq[A], y: Seq[A]): Seq[A] = x ++ y
-    override def newBuilder(first: Seq[A]): Semigroup.Builder[Seq[A]] =
-      new Semigroup.Builder[Seq[A]]:
-        private val buf = Seq.newBuilder[A] ++= first
-        def addOne(a: Seq[A]): Unit = buf ++= a
-        def result(): Seq[A] = buf.result()
-
 object Semigroup extends LowPrioritySemigroupInstances:
 
   /**
@@ -77,10 +52,68 @@ object Semigroup extends LowPrioritySemigroupInstances:
   def instance[A](f: (A, A) -> A): A is Semigroup = (x, y) => f(x, y)
 
   extension [A: Semigroup](x: A)
-    /** Alias for [[Semigroup.combine]]. */
+    /**
+     * Alias for [[Semigroup.combine]].
+     *
+     * Requires an implicit [[Semigroup]] instance for the type `A`.
+     */
     inline def |+|(y: A): A = A.combine(x, y)
 
-  given listSemigroup: [A] => List[A] is Monoid:
+  inline given stringMonoid: Monoid.stringMonoid.type = Monoid.stringMonoid
+  inline given unitMonoid: Monoid.unitMonoid.type = Monoid.unitMonoid
+  export Monoid.{listMonoid, vectorMonoid, iarrayMonoid, setMonoid}
+
+end Semigroup
+
+sealed trait LowPriorityMonoidInstances:
+
+  given seqMonoid: [A] => Seq[A] is Monoid:
+    def empty: Seq[A] = Seq.empty
+    def combine(x: Seq[A], y: Seq[A]): Seq[A] = x ++ y
+    override def newBuilder(first: Seq[A]): Semigroup.Builder[Seq[A]] =
+      new Semigroup.Builder[Seq[A]]:
+        private val buf = Seq.newBuilder[A] ++= first
+        def addOne(a: Seq[A]): Unit = buf ++= a
+        def result(): Seq[A] = buf.result()
+
+
+sealed trait LowPrioritySemigroupInstances:
+  export Monoid.seqMonoid
+
+/**
+ * A semigroup with a two-sided identity.
+ * Instances can capture the same capabilities as Semigroup.
+ */
+trait Monoid extends Semigroup:
+
+  def empty: Self
+
+  /** Combines values in order in one pass, returning [[empty]] for empty input. */
+  def combineAll(xs: IterableOnce[Self]^): Self =
+    val it = xs.iterator
+    if !it.hasNext then
+      empty
+    else
+      val b = newBuilder(it.next())
+      while it.hasNext do b.addOne(it.next())
+      b.result()
+
+  def combineN(x: Self, n: Int): Self =
+    combineAll(Iterator.fill(n)(x))
+
+object Monoid extends LowPriorityMonoidInstances:
+
+  import Semigroup.Builder
+
+  def apply[A: Monoid as m]: A is Monoid = m
+
+  def instance[A](identity: A)(f: (A, A) -> A): A is Monoid =
+    new Monoid:
+      type Self = A
+      def empty: A = identity
+      def combine(x: A, y: A): A = f(x, y)
+
+  given listMonoid: [A] => List[A] is Monoid:
     def empty: List[A] = Nil
     def combine(x: List[A], y: List[A]): List[A] = x ++ y
 
@@ -90,7 +123,7 @@ object Semigroup extends LowPrioritySemigroupInstances:
         def addOne(a: List[A]): Unit = buf ++= a
         def result(): List[A] = buf.result()
 
-  given vectorSemigroup: [A] => Vector[A] is Monoid:
+  given vectorMonoid: [A] => Vector[A] is Monoid:
     def empty: Vector[A] = Vector.empty
     def combine(x: Vector[A], y: Vector[A]): Vector[A] = x ++ y
 
@@ -100,7 +133,7 @@ object Semigroup extends LowPrioritySemigroupInstances:
         def addOne(a: Vector[A]): Unit = buf ++= a
         def result(): Vector[A] = buf.result()
 
-  given iarraySemigroup: [A: ClassTag] => IArray[A] is Monoid:
+  given iarrayMonoid: [A: ClassTag] => IArray[A] is Monoid:
     import unsafe.unsafeAssumePure
     // Only the fresh backing array is tracked. No mutable alias escapes these operations.
     def empty: IArray[A] = IArray.empty[A].unsafeAssumePure
@@ -112,7 +145,7 @@ object Semigroup extends LowPrioritySemigroupInstances:
         def addOne(a: IArray[A]): Unit = buf ++= a.iterator
         def result(): IArray[A] = IArray.from(buf).unsafeAssumePure
 
-  given setSemigroup: [A] => Set[A] is Monoid:
+  given setMonoid: [A] => Set[A] is Monoid:
     def empty: Set[A] = Set.empty
     def combine(x: Set[A], y: Set[A]): Set[A] = x ++ y
     override def newBuilder(first: Set[A]): Builder[Set[A]] =
@@ -121,7 +154,7 @@ object Semigroup extends LowPrioritySemigroupInstances:
         def addOne(a: Set[A]): Unit = buf ++= a
         def result(): Set[A] = buf.result()
 
-  given stringSemigroup: String is Monoid:
+  given stringMonoid: String is Monoid:
     def empty: String = ""
     def combine(x: String, y: String): String = x + y
     override def newBuilder(first: String): Builder[String] =
@@ -130,35 +163,8 @@ object Semigroup extends LowPrioritySemigroupInstances:
         def addOne(a: String): Unit = sb.append(a)
         def result(): String = sb.toString
 
-  given unitSemigroup: Unit is Monoid:
+  given unitMonoid: Unit is Monoid:
     def empty: Unit = ()
     def combine(x: Unit, y: Unit): Unit = ()
-
-end Semigroup
-
-
-/**
- * A semigroup with a two-sided identity.
- * Instances can capture the same capabilities as Semigroup.
- */
-trait Monoid extends Semigroup:
-
-  def empty: Self
-
-  def combineAll(xs: IterableOnce[Self]^): Self =
-    combineAllOption(xs).getOrElse(empty)
-
-  /** Like Iterator.fill, nonpositive counts produce the identity. */
-  def combineN(x: Self, n: Int): Self =
-    combineAll(Iterator.fill(n)(x))
-
-object Monoid:
-
-  def apply[A: Monoid as m]: A is Monoid = m
-
-  def instance[A](identity: A)(f: (A, A) -> A): A is Monoid = new Monoid:
-    type Self = A
-    def empty: A = identity
-    def combine(x: A, y: A): A = f(x, y)
 
 end Monoid

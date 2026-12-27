@@ -4,7 +4,7 @@ import redef.data.{Err, Ok, Result}
 import utest.*
 
 object ResultWideningSuite extends TestSuite:
-  private sealed trait Domain
+  private sealed trait Domain derives CanEqual
   private case object Parse extends Domain
   private case object Lookup extends Domain
 
@@ -40,6 +40,7 @@ object ResultWideningSuite extends TestSuite:
 
       // *Union ops preserve exact reachable union errors without an expected type.
       val chained = source.andThenUnion(_ => next)
+      val chainedAgain = chained.andThenUnion(_ => Ok(2))
       val bound = source.flatMapUnion(_ => next)
       val ensured = source.ensureUnion(Lookup)(_ < 0)
       val ensuredOr = source.ensureOrUnion(_ => Lookup)(_ < 0)
@@ -52,8 +53,9 @@ object ResultWideningSuite extends TestSuite:
       val replaced = failed.orElse(next)
       val recovered = failed.orElse(Ok(2))
       type Both = Parse.type | Lookup.type
+      val mixed: Result[Int, Both] = chained.andThen(_ => Ok(2))
       val results: List[Result[Int, Both]] =
-        List(chained, bound, ensured, ensuredOr, filtered, joined, flat, required)
+        List(chained, chainedAgain, mixed, bound, ensured, ensuredOr, filtered, joined, flat, required)
       val paired: Result[(Int, Int), Both] = anded
       val errors: Result[(Int, Int), List[Both]] = pair
       val fallback: Result[Int, Lookup.type] = replaced

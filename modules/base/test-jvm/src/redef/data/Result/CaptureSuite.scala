@@ -1,6 +1,6 @@
 package redef.testing
 
-import redef.data.{Err, Result, Try}
+import redef.data.{Result, Try}
 import scala.caps
 import scala.util.Failure
 import utest.*
@@ -20,5 +20,5 @@ object ResultCaptureSuite extends TestSuite:
         ex
       }(Failure(error).get)
     val logger = new Logger
-    assert(exec(using logger)() == Err(error))
+    assert(exec(using logger)().errOption.exists(_ eq error))
     assert(logger.messages == List("oops"))
