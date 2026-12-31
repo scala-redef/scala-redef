@@ -3,6 +3,8 @@ package redef.typeclass
 import scala.annotation.publicInBinary
 import scala.caps.Pure
 
+import redef.math.Arithmetic
+
 /**
  * A word of `bits` positions, independent of arithmetic. Operations preserve the width.
  * Nonpositive shifts do nothing. At or beyond the width only a signed right shift
