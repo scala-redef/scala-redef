@@ -61,6 +61,7 @@ object Semigroup extends LowPrioritySemigroupInstances:
 
   inline given stringMonoid: Monoid.stringMonoid.type = Monoid.stringMonoid
   inline given unitMonoid: Monoid.unitMonoid.type = Monoid.unitMonoid
+  inline given nullMonoid: Monoid.nullMonoid.type = Monoid.nullMonoid
   export Monoid.{listMonoid, vectorMonoid, iarrayMonoid, setMonoid}
 
 end Semigroup
@@ -166,5 +167,9 @@ object Monoid extends LowPriorityMonoidInstances:
   given unitMonoid: Unit is Monoid:
     def empty: Unit = ()
     def combine(x: Unit, y: Unit): Unit = ()
+
+  given nullMonoid: Null is Monoid:
+    def empty: Null = null
+    def combine(x: Null, y: Null): Null = null
 
 end Monoid
