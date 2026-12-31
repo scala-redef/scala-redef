@@ -5,10 +5,10 @@ import org.scalacheck.Prop.forAll
 import redef.data.*
 import redef.data.unsafe.*
 
-object OptionalJvmProperties extends Properties("Optional JVM"):
+object MaybeJvmProperties extends Properties("Maybe JVM"):
   property("get, toResult and toTry distinguish empty from present") = forAll: (x: Int) =>
-    val m = Optional(x)
-    val absent = Optional.empty[Int]
+    val m = Maybe(x)
+    val absent = Maybe.empty[Int]
     val threw = try
       absent.get
       false

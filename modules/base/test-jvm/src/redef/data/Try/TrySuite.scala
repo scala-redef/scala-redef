@@ -2,7 +2,7 @@ package redef.testing
 
 import scala.language.implicitConversions
 import scala.util.{Failure, Success, Try as ScalaTry}
-import redef.data.{Err, Ok, Result, Try}
+import redef.data.{Err, Maybe, Ok, Result, Try, maybe}
 import utest.*
 
 object TrySuite extends TestSuite:
@@ -33,6 +33,22 @@ object TrySuite extends TestSuite:
     test("captures non-fatal exceptions"):
       val result: Try[Int] = Try(1 / 0)
       assert(result.isErr)
+
+    test("Try lets Result and Maybe exits reach their enclosing blocks"):
+      import Try.*
+      import redef.typeclass.Semigroup.given
+      val bad: Result[Int, String] = Err("bad")
+      val missing = Maybe.empty[Int]
+      val direct = Result[Int, String] { Try(bad.ok).getOrElse(7) }
+      val guarded = maybe[Int] { Try(1).filter(n => n == missing.ok).getOrElse(8) }
+      val folded = Result.unfold[Int, String, Int](identity, _ => -1):
+        Try(1).collect { case n => n + bad.ok }.getOrElse(9)
+      val accumulated = Result.accumulate[Int, List[String]]:
+        val h = bad.accErr
+        val value = Try.catchException { case _ => "caught" }(h.ok).getOrElse(10)
+        Result.accumulate.record(List("late"))
+        value
+      assert(direct == bad, guarded.isEmpty, folded == -1, accumulated == Err(List("bad")))
 
     test("conversions"):
       import Try.given

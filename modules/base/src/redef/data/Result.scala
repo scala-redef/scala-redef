@@ -1,16 +1,17 @@
 package redef.data
 
 import java.util.Objects
+import scala.Conversion.into
 import scala.annotation.{experimental, implicitNotFound}
-import scala.collection.{Factory, mutable}
+import scala.collection.{Factory, IterableFactory, mutable}
 import scala.collection.immutable.Seq
 import scala.caps
-import scala.util.boundary
+import scala.util.{NotGiven, boundary}
 
 import redef.typeclass.Semigroup
 
 /**
- * Error-accumulating result type: a sealed disjoint union of [[Result.Ok Ok]] (success of type `T`)
+ * A sealed disjoint union of [[Result.Ok Ok]] (success of type `T`)
  * and [[Result.Err Err]] (error of type `E`).
  *
  * Because `Ok[+T] extends Result[T, Nothing]` and `Err[+E] extends Result[Nothing, E]`:
@@ -25,27 +26,28 @@ import redef.typeclass.Semigroup
  * For a fixed error type `E`, `Result[+T, +E]` is the coproduct `T + E` equipped with:
  * - **Bifunctor**: [[Result.map]], [[Result.mapErr]], [[Result.bimap]], [[Result.swap]]
  * - **Coproduct eliminator**: [[Result.fold]], [[Result.merge]], [[Result.transform]]
- * - **Applicative / ApplicativeError** (when `E` has a [[redef.typeclass.Semigroup]]):
- *   [[Result.ok]], [[Result.ap]], [[Result.product]], [[Result.combine]], [[Result.findOk]],
- *   [[Result.traverse]], [[Result.sequence]]
- * - **Dual Error Monad / SemigroupK**: [[Result.handleErr]], [[Result.joinErr]], [[Result.orElse]]
+ * - **Accumulating Applicative** (when `E` has a [[redef.typeclass.Semigroup]]):
+ *   [[Result.ok]], [[Result.ap]], [[Result.product]], [[Result.map2]], [[Result.traverse]], [[Result.sequence]]
+ * - **Semigroup** on both channels: [[Result.combine]]
+ * - **Error recovery**: [[Result.handleErr]], [[Result.joinErr]], [[Result.orElse]].
+ *   [[Result.findOk]] combines two failures with the error semigroup.
  * - **Foldable (0..1) / `IterableOnce[T]`**: `iterator`, `knownSize`, [[Result.exists]],
  *   [[Result.forall]], [[Result.contains]], [[Result.foldLeft]], [[Result.toOption]], [[Result.toSeq]]
  *
- * Because `Result` models **error accumulation** (like Haskell `Validation` and Cats `Validated`),
- * fail-fast monadic bind (`flatMap`) conflicts with the Applicative `product` / `ap` coherence law
- * and is marked `@experimental`.
+ * Fail-fast bind satisfies the monad laws in isolation. Its derived product stops at
+ * the first error, while [[Result.product]] and [[Result.ap]] combine both errors.
+ * The monadic aliases, joins and fail-fast pairs are therefore `@experimental`.
  *
- * ## Direct Style: Fail-Fast vs Accumulating
+ * ## Choosing an operation
  *
- * Two direct-style scopes are provided with **no extra imports** required:
- * - **Fail-fast** (`Result { a.ok + b.ok }`):
- *   short-circuits immediately on the first `Err` (matches `Either` / [[Result.andThen]]).
- * - **Error-accumulating** (`Result.accumulate { val x = a.acc; val y = b.acc; x.ok + y.ok }`):
- *   evaluates independent checks and combines all errors via [[redef.typeclass.Semigroup]].
- *
- * For sequential fail-fast chaining outside direct style, use [[Result.andThen]] or convert
- * to `scala.Either` via [[Result.toEither]] / [[Result.withEither]].
+ * - For two independent checks, `a.map2(b)(f)` evaluates both and calls `f` only on two successes.
+ *   Use `a.product(b)` if you want the pair itself.
+ * - For a dependent step, `a.andThen(next)` skips `next` on failure. Use `Result { ... }`
+ *   for a longer block that exits on the first failed `.ok`.
+ * - For a collection, [[Result.traverseAll]] collects individual errors. [[Result.traverse]]
+ *   and [[Result.sequence]] combine errors with a `Semigroup`.
+ * - Use the experimental [[Result.accumulate]] block to register checks conditionally
+ *   or inspect individual checks before deciding whether to continue.
  *
  * ## Example
  *
@@ -73,34 +75,22 @@ import redef.typeclass.Semigroup
  * // summary == "working with version: V1"
  * ```
  *
- * ## Accumulating Multiple Errors
+ * ## Keep independent errors separate
+ *
+ * `map2` passes both errors to `Semigroup.combine` in input order. The default `String`
+ * instance concatenates messages. Use `toErr(List)` on each input to keep both messages:
  *
  * ```scala
  * import redef.data.Result
- * import redef.typeclass.Semigroup.given
  *
- * val name: Result[String, List[String]] = Result.err(List("empty name"))
- * val age: Result[Int, List[String]]     = Result.err(List("negative age"))
- *
- * // Applicative style (no `import Result.*` needed):
- * val combined: Result[(String, Int), List[String]] = name.product(age)
- * // combined == Err(List("empty name", "negative age"))
- *
- * // Unboxed binary Applicative combine (no intermediate Tuple2 / Ok):
- * val formatted: Result[String, List[String]] = name.map2(age)((n, a) => s"$n:$a")
- * // formatted == Err(List("empty name", "negative age"))
- *
- * // Lifting bare errors explicitly via `toErr(factory)` or `.accErr` in direct style:
- * val bareName: Result[String, String] = Result.err("empty name")
- * val bareAge: Result[Int, String]     = Result.err("negative age")
- * val viaToErr: Result[(String, Int), Vector[String]] =
- *   bareName.toErr(Vector).product(bareAge.toErr(Vector))
- * val summary: Result[String, Vector[String]] = Result.accumulate:
- *   val n = bareName.accErr
- *   val a = bareAge.accErr
- *   s"${n.ok}:${a.ok}"
- * // summary == Err(Vector("empty name", "negative age"))
+ * val name: Result[String, String] = Result.err("empty name")
+ * val age: Result[Int, String] = Result.err("negative age")
+ * val formatted = name.toErr(List).map2(age.toErr(List))((n, a) => s"$n:$a")
+ * // Err(List("empty name", "negative age"))
  * ```
+ *
+ * If both checks already return `List[String]` errors, use `name.map2(age)(f)` directly.
+ * This avoids an intermediate pair and needs no accumulator or scoped exit.
  */
 enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   self =>
@@ -108,21 +98,21 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   /**
    * Represents a successful [[Result]] carrying a value of type `T`.
    *
-   * - satisfies Cat law: Coproduct left injection (`inl`), Foldable (0..1)
+   * @law: Coproduct left injection (`inl`), Foldable (0..1)
    */
   case Ok[+T](value: T) extends Result[T, Nothing]
 
   /**
    * Represents a failed [[Result]] carrying an error of type `E`.
    *
-   * - satisfies Cat law: Coproduct right injection (`inr`), Foldable (0..1)
+   * @law: Coproduct right injection (`inr`), Foldable (0..1)
    */
   case Err[+E](err: E) extends Result[Nothing, E]
 
   /**
    * Returns a single-element iterator on `Ok`, or an empty iterator on `Err`.
    *
-   * - satisfies Cat law: Foldable (0..1)
+   * @law: Foldable (0..1)
    */
   def iterator: Iterator[T] = self match
     case Ok(value) => Iterator.single(value)
@@ -131,7 +121,7 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   /**
    * Returns `1` for `Ok` and `0` for `Err`.
    *
-   * - satisfies Cat law: Foldable (0..1)
+   * @law: Foldable (0..1)
    */
   override def knownSize: Int = self match
     case Ok(_)  => 1
@@ -146,7 +136,7 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   /**
    * Returns `true` if this is `Ok(t)` and `p(t)` holds, `false` otherwise.
    *
-   * - satisfies Cat law: Foldable (0..1)
+   * @law: Foldable (0..1)
    */
   inline def exists(inline p: T => Boolean): Boolean = self match
     case o: Ok[T] => p(o.value)
@@ -155,7 +145,7 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   /**
    * Returns `true` if this is `Err`, or if this is `Ok(t)` and `p(t)` holds.
    *
-   * - satisfies Cat law: Foldable (0..1)
+   * @law: Foldable (0..1)
    */
   inline def forall(inline p: T => Boolean): Boolean = self match
     case o: Ok[T] => p(o.value)
@@ -168,7 +158,7 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
    * For boxed payload equality (e.g. reflexive `NaN`, distinct `-0.0`/`+0.0`), import
    * [[Result.Conversions.BoxedEquality]] or use [[Result.equiv]].
    *
-   * - satisfies Cat law: Foldable (0..1)
+   * @law: Foldable (0..1)
    */
   inline def contains[U](inline x: U)(using inline ev: CanEqual[T, U]): Boolean = self match
     case o: Ok[T] => o.value == x
@@ -177,7 +167,7 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   /**
    * Left-associative fold over the `Ok` value (`f(init, t)` on `Ok(t)`, `init` on `Err`).
    *
-   * - satisfies Cat law: Foldable (0..1)
+   * @law: Foldable (0..1)
    */
   inline def foldLeft[B](init: B)(inline f: (B, T) => B): B = self match
     case o: Ok[T] => f(init, o.value)
@@ -221,189 +211,178 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   /**
    * Transforms the `Ok` value with `f`, leaving `Err` unchanged.
    *
-   * - satisfies Cat law: Functor / Bifunctor (first argument)
+   * @law: Functor / Bifunctor (first argument)
    * - Identity: `r.map(identity) == r`
    * - Composition: `r.map(f).map(g) == r.map(f.andThen(g))`
    * - Bifunctor interchange: `r.map(f).mapErr(g) == r.mapErr(g).map(f)`
    */
   inline def map[U](inline f: T => U): Result[U, E] = self match
-    case o: Ok[T] => new Ok(f(o.value))
-    case e        => e.asInstanceOf[Result[U, E]]
+    case o: Ok[T]  => new Ok(f(o.value))
+    case e: Err[E] => e
 
   /**
    * Transforms the `Err` value with `rf`, leaving `Ok` unchanged.
    *
-   * - satisfies Cat law: Bifunctor (second argument)
+   * @law: Bifunctor (second argument)
    * - Identity: `r.mapErr(identity) == r`
    * - Composition: `r.mapErr(f).mapErr(g) == r.mapErr(f.andThen(g))`
    * - Bifunctor interchange: `r.map(f).mapErr(g) == r.mapErr(g).map(f)`
    */
   inline def mapErr[F](inline rf: E => F): Result[T, F] = self match
     case e: Err[E] => new Err(rf(e.err))
-    case o         => o.asInstanceOf[Result[T, F]]
+    case o: Ok[T]  => o
+
+  /** Widen the success type without changing the value. */
+  inline def withOk[U >: T]: Result[U, E] = self
+
+  /** Replace a success, evaluating the replacement only on success. */
+  inline def withOk[U](inline value: U): Result[U, E] = map(_ => value)
+
+  /** Widen the error type without changing the value. */
+  inline def withErr[F >: E]: Result[T, F] = self
+
+  /** Replace an error, evaluating the replacement only on failure. */
+  inline def withErr[F](inline e: F): Result[T, F] = mapErr(_ => e)
 
   /**
    * Transforms both branches: applies `fok` to `Ok` or `ferr` to `Err`.
    *
-   * - satisfies Cat law: Bifunctor
+   * @law: Bifunctor
    * - Identity: `r.bimap(identity, identity) == r`
    * - Composition: `r.bimap(f1, g1).bimap(f2, g2) == r.bimap(f1.andThen(f2), g1.andThen(g2))`
    * - Coherence: `r.bimap(f, g) == r.map(f).mapErr(g)`
    */
   inline def bimap[U, F](inline fok: T => U, inline ferr: E => F): Result[U, F] =
     self match
-      case o: Ok[T] => new Ok(fok(o.value))
-      case e        => new Err(ferr(e.asInstanceOf[Err[E]].err))
+      case o: Ok[T]  => new Ok(fok(o.value))
+      case e: Err[E] => new Err(ferr(e.err))
 
   /**
    * Lifts an `Err(e)` into a singleton collection built by `factory` while keeping `Ok`
    * unchanged. Mirrors Scala's `IterableOnce.to(factory)` (e.g. `r.toErr(List)`,
    * `r.toErr(Vector)`, `r.toErr(Seq)`, `r.toErr(Set)`, `r.toErr(ArraySeq)`, `r.toErr(Map)`).
    *
-   * - satisfies Cat law: Natural transformation (`Result[_, E] ~> Result[_, C]`)
+   * @law: Natural transformation (`Result[_, E] ~> Result[_, C]`)
    * - `r.map(f).toErr(factory) == r.toErr(factory).map(f)`
    */
-  inline def toErr[C](factory: Factory[E, C]): Result[T, C] = self match
-    case e: Err[E] =>
-      val b = factory.newBuilder
-      b += e.err
-      new Err(b.result())
-    case o => o.asInstanceOf[Result[T, C]]
+  inline def toErr[C](factory: Factory[E, C]): Result[T, C] = mapErr: e =>
+    val b = factory.newBuilder
+    b += e
+    b.result()
+
+  /**
+   * Preserves singleton unions in `E`. `toErr(List)` uses `List` directly, even if a local
+   * `Factory[E, List[E]]` exists. Use `toErr(factory)` to honor that factory.
+   */
+  def toErr[CC[+_]](factory: IterableFactory[CC]): Result[T, CC[E]] = mapErr(e => factory(e))
 
   /**
    * Applies a wrapped function `ff` to this `Result`, accumulating errors via
-   * [[redef.typeclass.Semigroup]] when both sides are `Err`.
+   * [[redef.typeclass.Semigroup]] in function-then-argument order when both fail.
    *
-   * - satisfies Cat law: Applicative `ap`
+   * @law: Applicative `ap`
    * - Identity: `r.ap(Ok(identity)) == r`
    * - Homomorphism: `Ok(x).ap(Ok(f)) == Ok(f(x))`
    * - Interchange: `Ok(x).ap(ff) == ff.ap(Ok(f => f(x)))`
    * - Composition: `r.ap(u.ap(v.map(f => g => x => f(g(x))))) == r.ap(u).ap(v)`
    */
   inline def ap[U, F >: E: Semigroup](ff: Result[T => U, F]): Result[U, F] =
-    self match
-      case o1: Ok[T] =>
-        ff match
-          case o2: Ok[T => U] => new Ok(o2.value(o1.value))
-          case e2             => e2.asInstanceOf[Result[U, F]]
-      case e1 =>
-        ff match
-          case e2: Err[F] => new Err(F.combine(e2.err, e1.asInstanceOf[Err[E]].err))
-          case _          => e1.asInstanceOf[Result[U, F]]
+    ff.map2(self)((f, value) => f(value))
 
   /**
    * Pairs two independent `Result`s, accumulating both errors via
    * [[redef.typeclass.Semigroup]] in left-to-right order when both fail.
+   * If you only need the pair to call a function, use `a.map2(b)(f)` instead.
    *
-   * - satisfies Cat law: Semigroupal / Applicative `product`
+   * @law: Semigroupal / Applicative `product`
    * - Associativity (up to tuple reassociation):
    *   `a.product(b).product(c).map { case ((x, y), z) => (x, (y, z)) } == a.product(b.product(c))`
    * - Coherence with `ap`: `a.product(b) == b.ap(a.map(t => u => (t, u)))`
    */
   def product[U, F >: E: Semigroup](other: Result[U, F]): Result[(T, U), F] =
-    self match
-      case o1: Ok[T] =>
-        other match
-          case o2: Ok[U] => new Ok((o1.value, o2.value))
-          case e2        => e2.asInstanceOf[Result[(T, U), F]]
-      case e1 =>
-        other match
-          case e2: Err[F] => new Err(F.combine(e1.asInstanceOf[Err[E]].err, e2.err))
-          case _          => e1.asInstanceOf[Result[(T, U), F]]
+    map2(other)((a, b) => (a, b))
 
   /**
-   * Combines two independent `Result`s with `f`, accumulating both errors via
-   * [[redef.typeclass.Semigroup]] in left-to-right order when both fail.
+   * Evaluates `other` even on `Err`. Calls `f` only when both inputs succeed.
+   * Returns a single failure unchanged or combines two errors with
+   * [[redef.typeclass.Semigroup]] in left-to-right order.
    *
-   * Inlined at the call site to avoid allocating an intermediate `Tuple2` and `Ok` compared
-   * to `a.product(b).map(f)` and to eliminate `Function2` closure overhead.
+   * Use `a.toErr(List).map2(b.toErr(List))(f)` to collect individual errors in a list.
+   * Use `a.andThen(next)` when the second check must wait for the first to succeed.
    *
-   * - satisfies Cat law: Applicative `map2` (`a.map2(b)(f) == a.product(b).map(f)`)
+   * @law: Applicative `a.map2(b)(f) == a.product(b).map(f.tupled)` for pure `f`.
+   *   `map2` skips the intermediate `Tuple2` and its `Ok` wrapper.
    */
   inline def map2[U, V, F >: E: Semigroup](other: Result[U, F])(inline f: (T, U) => V): Result[V, F] =
     self match
       case o1: Ok[T] =>
         other match
-          case o2: Ok[U] => new Ok(f(o1.value, o2.value))
-          case e2        => e2.asInstanceOf[Result[V, F]]
-      case e1 =>
+          case o2: Ok[U]  => new Ok(f(o1.value, o2.value))
+          case e2: Err[F] => e2
+      case e1: Err[E] =>
         other match
-          case e2: Err[F] => new Err(F.combine(e1.asInstanceOf[Err[E]].err, e2.err))
-          case _          => e1.asInstanceOf[Result[V, F]]
+          case e2: Err[F] => new Err(F.combine(e1.err, e2.err))
+          case _: Ok[U]   => e1
 
   /**
    * Combines two `Result`s using [[redef.typeclass.Semigroup]] on both the
    * success and error channels.
    *
-   * - satisfies Cat law: Semigroup
+   * @law: Semigroup
    * - Associativity: `a.combine(b).combine(c) == a.combine(b.combine(c))`
    */
   inline def combine[U >: T: Semigroup, F >: E: Semigroup](other: Result[U, F]): Result[U, F] =
-    self match
-      case o1: Ok[T] =>
-        other match
-          case o2: Ok[U] => new Ok(U.combine(o1.value, o2.value))
-          case e2        => e2.asInstanceOf[Result[U, F]]
-      case e1 =>
-        other match
-          case e2: Err[F] => new Err(F.combine(e1.asInstanceOf[Err[E]].err, e2.err))
-          case _          => e1.asInstanceOf[Result[U, F]]
+    map2(other)((a, b) => U.combine(a, b))
 
   /**
-   * Returns this `Result` if `Ok`, otherwise returns `other` if `Ok`, or combines both
-   * errors via [[redef.typeclass.Semigroup]].
+   * Tries `other` only if this result failed. If both fail, `findOk` combines both errors
+   * via [[redef.typeclass.Semigroup]]. Use `orElse` to keep only the second error.
    *
    * Analogous to Cats `Validated.findValid`.
    *
-   * - satisfies Cat law: SemigroupK (`combineK`)
+   * @law: SemigroupK (`combineK`)
    * - Associativity: `a.findOk(b).findOk(c) == a.findOk(b.findOk(c))`
    */
   inline def findOk[U >: T, F >: E: Semigroup](inline other: Result[U, F]): Result[U, F] =
     self match
-      case o: Ok[T] => o
-      case e1 =>
+      case o: Ok[T]   => o
+      case e1: Err[E] =>
         other match
-          case o: Ok[U] => o
-          case e2       => new Err(F.combine(e1.asInstanceOf[Err[E]].err, e2.asInstanceOf[Err[F]].err))
+          case o: Ok[U]   => o
+          case e2: Err[F] => new Err(F.combine(e1.err, e2.err))
 
   /**
    * Sequentially chains a dependent step on `Ok`, keeping an existing `Err` without
    * calling `f`. Widens the error channel to a common supertype `F >: E`.
    *
-   * Analogous to Cats `Validated.andThen`. Intentionally named `andThen` rather than
-   * `flatMap` because fail-fast chaining does not satisfy Monad–Applicative coherence
-   * with the error-accumulating [[product]] / [[ap]]. Use [[andThenUnion]] to infer an
-   * exact union `E | F` without an expected type.
+   * Use [[andThenUnion]] to infer an exact union `E | F` without an expected type.
    */
   inline def andThen[U, F >: E](inline f: T => Result[U, F]): Result[U, F] =
     self match
-      case o: Ok[T] => f(o.value)
-      case e        => e
+      case o: Ok[T]  => f(o.value)
+      case e: Err[E] => e
 
   /**
    * Like [[andThen]], but returns an exact union error type `E | F` without widening
    * to a common supertype.
+   *
+   * With Scala 3.10 capture checking, a later `transform` or `handleErr` can reject
+   * a callback that returns the same singleton errors. Name the union first, for example
+   * `type Both = Parse.type | Lookup.type`, then give the intermediate result type `Result[Int, Both]`.
    */
   inline def andThenUnion[U, F](inline f: T => Result[U, F]): Result[U, E | F] =
     self match
-      case o: Ok[T] => f(o.value)
-      case e        => e.asInstanceOf[Result[U, E | F]]
+      case o: Ok[T]  => f(o.value)
+      case e: Err[E] => e
 
   /**
    * Monadic bind alias for [[andThen]]. Widens the error channel to `F >: E`.
-   *
-   * Marked `@experimental`: `Result` is an error-accumulating Applicative (like Cats
-   * `Validated` and Haskell `Validation`), so a fail-fast `flatMap` violates
-   * Monad–Applicative coherence (`ap` != derived from `flatMap`). Prefer [[andThen]],
-   * [[toEither]] / [[withEither]], or direct style (`Result { ... }`).
    */
   @experimental
   def flatMap[U, F >: E](f: T => Result[U, F]): Result[U, F] = andThen(f)
 
   /**
    * Like [[flatMap]], but returns an exact union error type `E | F`.
-   *
-   * Marked `@experimental`: fail-fast bind conflicts with the accumulating Applicative.
    */
   @experimental
   def flatMapUnion[U, F](f: T => Result[U, F]): Result[U, E | F] = andThenUnion(f)
@@ -414,7 +393,7 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
    *
    * Analogous to Cats `Validated.ensure`.
    *
-   * - satisfies Cat law: Filter fusion (for a fixed pure `onErr`)
+   * @law: Filter fusion (for a fixed pure `onErr`)
    * - `r.ensure(e)(p).ensure(e)(q) == r.ensure(e)(x => p(x) && q(x))`
    */
   inline def ensure[F >: E](inline onErr: F)(inline p: T => Boolean): Result[T, F] =
@@ -425,7 +404,7 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   /**
    * Like [[ensure]], but returns an exact union error type `E | F`.
    *
-   * - satisfies Cat law: Filter fusion (for a fixed pure `onErr`)
+   * @law: Filter fusion (for a fixed pure `onErr`)
    */
   inline def ensureUnion[F](inline onErr: F)(inline p: T => Boolean): Result[T, E | F] =
     self match
@@ -456,7 +435,7 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
    * Evaluates `default` only when predicate `p` rejects an `Ok` value.
    * Widens the error channel to `F >: E`; use [[filterOrElseUnion]] for an exact `E | F` union.
    *
-   * - satisfies Cat law: Filter fusion (for a fixed pure `default`)
+   * @law: Filter fusion (for a fixed pure `default`)
    * - `r.filterOrElse(p, e).filterOrElse(q, e) == r.filterOrElse(x => p(x) && q(x), e)`
    */
   inline def filterOrElse[F >: E](inline p: T => Boolean, inline default: F): Result[T, F] =
@@ -465,16 +444,13 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   /**
    * Like [[filterOrElse]], but returns an exact union error type `E | F`.
    *
-   * - satisfies Cat law: Filter fusion (for a fixed pure `default`)
+   * @law: Filter fusion (for a fixed pure `default`)
    */
   inline def filterOrElseUnion[F](inline p: T => Boolean, inline default: F): Result[T, E | F] =
     ensureUnion(default)(p)
 
   /**
    * Flattens `Result[Result[U, F], E]` into `Result[U, F]` (`F >: E`).
-   *
-   * Marked `@experimental`: monadic `join` pairs with fail-fast `flatMap` rather than
-   * the error-accumulating Applicative.
    */
   @experimental
   inline def flatten[U, F >: E](using
@@ -483,9 +459,16 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   ): Result[U, F] = andThen(ev)
 
   /**
+   * Flattens `Result[Option[U], E]` into `Result[U, F]` (`F >: E`) using a lazy error for `None`.
+   */
+  @experimental
+  inline def flatten[U, F >: E](inline defaultErr: F)(using
+      @implicitNotFound("${T} is not an Option[${U}]")
+      ev: T <:< Option[U]
+  ): Result[U, F] = andThen(t => Result.fromOption(ev(t), defaultErr))
+
+  /**
    * Flattens `Result[Result[U, F], E]` into `Result[U, E | F]`.
-   *
-   * Marked `@experimental`: monadic `join` pairs with fail-fast `flatMap`.
    */
   @experimental
   inline def flattenUnion[U, F](using
@@ -494,59 +477,39 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   ): Result[U, E | F] = andThenUnion(ev)
 
   /**
-   * Flattens `Result[Result[U], E]` into `Result[U, F]` (`F >: E`) using a lazy error for `None`.
-   *
-   * Marked `@experimental`: sequential flattening pairs with fail-fast bind.
-   */
-  @experimental
-  inline def flatten[U, F >: E](inline defaultErr: F)(using
-      @implicitNotFound("${T} is not an Result[${U}]")
-      ev: T <:< Result[U]
-  ): Result[U, F] = ???
-
-  /**
-   * Flattens `Result[Result[U], E]` into `Result[U, E | F]` using a lazy error for `None`.
-   *
-   * Marked `@experimental`: sequential flattening pairs with fail-fast bind.
+   * Flattens `Result[Option[U], E]` into `Result[U, E | F]` using a lazy error for `None`.
    */
   @experimental
   inline def flattenUnion[U, F](inline defaultErr: F)(using
-      @implicitNotFound("${T} is not an Result[${U}]")
-      ev: T <:< Result[U]
-  ): Result[U, E | F] = self match
-    case o: Ok[T] =>
-      ev(o.value) match
-        case Some(u) => new Ok(u)
-        case None    => new Err(defaultErr)
-    case e => e.asInstanceOf[Result[U, E | F]]
+      @implicitNotFound("${T} is not an Option[${U}]")
+      ev: T <:< Option[U]
+  ): Result[U, E | F] = andThenUnion(t => Result.fromOption(ev(t), defaultErr))
 
   /**
    * Applies `fok` if this is `Ok` or `ferr` if this is `Err`, returning the resulting `Result`.
    *
-   * - satisfies Cat law: Coproduct eliminator (`transform(fok, ferr) == fold(fok, ferr)`)
+   * @law: Coproduct eliminator (`transform(fok, ferr) == fold(fok, ferr)`)
    */
   inline def transform[U, F](
       inline fok: T => Result[U, F],
       inline ferr: E => Result[U, F]
-  ): Result[U, F] = self match
-    case o: Ok[T] => fok(o.value)
-    case e        => ferr(e.asInstanceOf[Err[E]].err)
+  ): Result[U, F] = fold(fok, ferr)
 
   /**
    * Inverts `Ok` and `Err`.
    *
-   * - satisfies Cat law: Coproduct symmetry (involution)
+   * @law: Coproduct symmetry (involution)
    * - `r.swap.swap == r`
    * - `r.map(f).swap == r.swap.mapErr(f)`
    */
   inline def swap: Result[E, T] = self match
-    case o: Ok[T] => new Err(o.value)
-    case e        => new Ok(e.asInstanceOf[Err[E]].err)
+    case o: Ok[T]  => new Err(o.value)
+    case e: Err[E] => new Ok(e.err)
 
   /**
    * Applies `rf` to an `Err` value and returns its result, keeping an existing `Ok`.
    *
-   * - satisfies Cat law: ApplicativeError `handleErrorWith` / Dual Error Monad bind
+   * @law: ApplicativeError `handleErrorWith` / Dual Error Monad bind
    * - Left identity: `Err(e).handleErr(f) == f(e)`
    * - Right identity: `r.handleErr(Err(_)) == r`
    * - Associativity: `r.handleErr(f).handleErr(g) == r.handleErr(e => f(e).handleErr(g))`
@@ -554,13 +517,11 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   inline def handleErr[U >: T, F](inline rf: E => Result[U, F]): Result[U, F] =
     self match
       case e: Err[E] => rf(e.err)
-      case o         => o.asInstanceOf[Result[U, F]]
+      case o: Ok[T]  => o
 
   /**
    * Flattens a nested `Ok` result (`joinOk` is analogous to `Either.joinRight`),
    * widening the error channel to `F >: E`.
-   *
-   * Marked `@experimental`: pairs with fail-fast `flatMap` / `flatten`.
    */
   @experimental
   inline def joinOk[U, F >: E](using
@@ -570,8 +531,6 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
 
   /**
    * Like [[joinOk]], but returns an exact union error type `E | F`.
-   *
-   * Marked `@experimental`: pairs with fail-fast `flatMap` / `flatten`.
    */
   @experimental
   inline def joinOkUnion[U, F](using
@@ -582,7 +541,7 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   /**
    * Flattens a nested `Err` result (`joinErr` is analogous to `Either.joinLeft`).
    *
-   * - satisfies Cat law: Dual Error Monad `join` (`r.mapErr(f).joinErr == r.handleErr(f)`)
+   * @law: Dual Error Monad `join` (`r.mapErr(f).joinErr == r.handleErr(f)`)
    */
   inline def joinErr[U >: T, F](using
       @implicitNotFound("${E} is not a Result[${U}, ${F}]")
@@ -592,7 +551,7 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   /**
    * Returns this `Result` if `Ok`, or evaluates and returns `default` if `Err`.
    *
-   * - satisfies Cat law: Associative fallback (SemigroupK discarding left error)
+   * @law: Associative fallback (SemigroupK discarding left error)
    * - Associativity: `a.orElse(b).orElse(c) == a.orElse(b.orElse(c))`
    */
   inline def orElse[U >: T, F](inline default: Result[U, F]): Result[U, F] =
@@ -611,91 +570,33 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
 
   /**
    * Fail-fast pair: stops at the first error without evaluating `other` on `Err`.
-   * Widens the error channel to `F >: E`; use [[andUnion]] for an exact `E | F` union.
-   *
-   * Marked `@experimental` because fail-fast pairing conflicts with the accumulating
-   * Applicative [[product]].
+   * Widens the error channel to `F >: E`; use [[zipUnion]] for an exact `E | F` union.
+   * Use `a.toErr(List).product(b.toErr(List))` to collect both errors in input order.
    */
   @experimental
-  def and[U, F >: E](other: => Result[U, F]): Result[(T, U), F] =
-    self match
-      case o1: Ok[T] =>
-        other match
-          case o2: Ok[U] => new Ok((o1.value, o2.value))
-          case e2        => e2.asInstanceOf[Result[(T, U), F]]
-      case e1 => e1.asInstanceOf[Result[(T, U), F]]
+  def zip[U, F >: E](other: => Result[U, F]): Result[(T, U), F] =
+    andThen(t => other.map(u => (t, u)))
 
   /**
-   * Like [[and]], but returns an exact union error type `E | F`.
-   *
-   * Marked `@experimental` because fail-fast pairing conflicts with the accumulating
-   * Applicative [[product]].
+   * Like [[zip]], but returns an exact union error type `E | F`.
    */
   @experimental
-  def andUnion[U, F](other: => Result[U, F]): Result[(T, U), E | F] =
-    self match
-      case o1: Ok[T] =>
-        other match
-          case o2: Ok[U] => new Ok((o1.value, o2.value))
-          case e2        => e2.asInstanceOf[Result[(T, U), E | F]]
-      case e1 => e1.asInstanceOf[Result[(T, U), E | F]]
+  def zipUnion[U, F](other: => Result[U, F]): Result[(T, U), E | F] =
+    zip[U, E | F](other)
 
   /**
    * Fail-fast pair that records which side failed as `Left(e)` or `Right(f)`.
    *
-   * - satisfies Cat law: Associative traced fail-fast product (up to tuple & `Either` reassociation)
-   *
-   * Marked `@experimental` because fail-fast pairing conflicts with the accumulating
-   * Applicative [[product]].
+   * @law: Associative traced fail-fast product (up to tuple & `Either` reassociation)
    */
   @experimental
   def andTrace[U, F](other: => Result[U, F]): Result[(T, U), Either[E, F]] =
     self match
       case e: Err[E] => new Err(Left(e.err))
-      case o1 =>
+      case o1: Ok[T] =>
         other match
           case e: Err[F] => new Err(Right(e.err))
-          case o2        => new Ok((o1.asInstanceOf[Ok[T]].value, o2.asInstanceOf[Ok[U]].value))
-
-  /**
-   * Collects both errors in input order into `List[F]` (`F >: E`).
-   *
-   * Marked `@experimental`: repeated calls nest lists (`List(List(a, b), c)` vs
-   * `List(a, List(b, c))`), so this is not an associative Applicative product.
-   * Use [[product]], [[map2]], or [[Result.accumulate]] with a [[redef.typeclass.Semigroup]]
-   * instead.
-   */
-  @experimental
-  def zip[U, F >: E](other: Result[U, F]): Result[(T, U), List[F]] =
-    self match
-      case o1: Ok[T] =>
-        other match
           case o2: Ok[U] => new Ok((o1.value, o2.value))
-          case e2        => new Err(e2.asInstanceOf[Err[F]].err :: Nil)
-      case e1 =>
-        val err1 = e1.asInstanceOf[Err[E]].err
-        other match
-          case e2: Err[F] => new Err(err1 :: e2.err :: Nil)
-          case _          => new Err(err1 :: Nil)
-
-  /**
-   * Like [[zip]], but returns an exact union error list `List[E | F]`.
-   *
-   * Marked `@experimental`: repeated calls nest lists and do not form an associative
-   * Applicative product.
-   */
-  @experimental
-  def zipUnion[U, F](other: Result[U, F]): Result[(T, U), List[E | F]] =
-    self match
-      case o1: Ok[T] =>
-        other match
-          case o2: Ok[U] => new Ok((o1.value, o2.value))
-          case e2        => new Err(e2.asInstanceOf[Err[F]].err :: Nil)
-      case e1 =>
-        val err1: E | F = e1.asInstanceOf[Err[E]].err
-        other match
-          case e2: Err[F] => new Err(err1 :: e2.err :: Nil)
-          case _          => new Err(err1 :: Nil)
 
   /**
    * Non-associative error-accumulating tuple cons requiring a `List[F]` tail.
@@ -707,22 +608,18 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
       tail: Result[Ts, List[F]]
   ): Result[T *: Ts, List[F]] =
     self match
-      case o1: Ok[T] =>
+      case o: Ok[T] => tail.map(o.value *: _)
+      case e1: Err[E] =>
         tail match
-          case o2: Ok[Ts] => new Ok(o1.value *: o2.value)
-          case e2         => e2.asInstanceOf[Result[T *: Ts, List[F]]]
-      case e1 =>
-        val err1 = e1.asInstanceOf[Err[E]].err
-        tail match
-          case e2: Err[List[F]] => new Err(err1 :: e2.err)
-          case _                => new Err(err1 :: Nil)
+          case e2: Err[List[F]] => new Err(e1.err :: e2.err)
+          case _: Ok[Ts]        => new Err(e1.err :: Nil)
 
   /**
    * Returns the `Ok` value or evaluates `default` on `Err`.
    *
    * Inlined at the call site to avoid `Function0` allocation and primitive return boxing.
    *
-   * - satisfies Cat law: Coproduct eliminator (`getOrElse(d) == fold(identity, _ => d)`)
+   * @law: Coproduct eliminator (`getOrElse(d) == fold(identity, _ => d)`)
    */
   inline def getOrElse[U >: T](inline default: U): U = self match
     case o: Ok[T] => o.value
@@ -733,25 +630,23 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
    *
    * Analogous to Cats `Validated.valueOr`.
    *
-   * - satisfies Cat law: Coproduct eliminator (`valueOr(f) == fold(identity, f)`)
+   * @law: Coproduct eliminator (`getOr(f) == fold(identity, f)`)
    */
-  inline def valueOr[U >: T](inline f: E => U): U = self match
-    case o: Ok[T] => o.value
-    case e        => f(e.asInstanceOf[Err[E]].err)
+  inline def getOr[U >: T](inline f: E => U): U = fold(t => t, f)
 
   /**
    * Eliminates `Result[T, E]` by applying `fok` to `Ok` or `ferr` to `Err`.
    *
    * Inlined at the call site to avoid `Function1` dispatch and primitive return boxing.
    *
-   * - satisfies Cat law: Coproduct eliminator (universal property of `T + E`)
+   * @law: Coproduct eliminator (universal property of `T + E`)
    * - `Ok(t).fold(fok, ferr) == fok(t)`
    * - `Err(e).fold(fok, ferr) == ferr(e)`
    * - `r.fold(Ok(_), Err(_)) == r`
    */
   inline def fold[O](inline fok: T => O, inline ferr: E => O): O = self match
-    case o: Ok[T] => fok(o.value)
-    case e        => ferr(e.asInstanceOf[Err[E]].err)
+    case o: Ok[T]  => fok(o.value)
+    case e: Err[E] => ferr(e.err)
 
   /**
    * Unwraps `Ok`, or returns `null` on `Err`.
@@ -762,23 +657,28 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   @experimental
   inline def orNull: T | Null = getOrElse(null)
 
-  /** Converts this `Result` to `V` via a [[FromResult]] instance. */
-  inline def to[V](using fromResult: FromResult[T, E, V]): V = fromResult(self)
+  /** Converts to the exact target `V`. Only explicit projections can discard a named error. */
+  inline def to[V](using projection: FromResult.Projection[Result[T, E], V]): V = projection(self)
 
   /**
    * Projects `Ok(t)` to `Some(t)` and `Err(_)` to `None`.
    *
-   * - satisfies Cat law: Natural transformation (`Result[_, E] ~> Option`)
+   * @law: Natural transformation (`Result[_, E] ~> Option`)
    * - `r.map(f).toOption == r.toOption.map(f)`
    */
   inline def toOption: Option[T] = self match
     case o: Ok[T] => Some(o.value)
     case _        => None
 
+  /** Keep the success box and discard any error, including its reason. */
+  def toMaybe: Maybe[T] = self match
+    case o: Ok[T]  => o
+    case _: Err[E] => Maybe.empty
+
   /**
    * Projects `Err(e)` to `Some(e)` and `Ok(_)` to `None`.
    *
-   * - satisfies Cat law: Natural transformation (`Result[T, _] ~> Option`)
+   * @law: Natural transformation (`Result[T, _] ~> Option`)
    * - `r.mapErr(f).errOption == r.errOption.map(f)`
    */
   inline def errOption: Option[E] = self match
@@ -788,14 +688,14 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   /**
    * Converts `Result[T, E]` to `scala.Either[E, T]` for fail-fast monadic workflows.
    *
-   * - satisfies Cat law: Natural isomorphism with `Either[E, T]`
+   * @law: Natural isomorphism with `Either[E, T]`
    * - `Result.fromEither(r.toEither) == r`
    * - `r.map(f).toEither == r.toEither.map(f)`
    * - `r.mapErr(g).toEither == r.toEither.left.map(g)`
    */
   inline def toEither: Either[E, T] = self match
-    case o: Ok[T] => Right(o.value)
-    case e        => Left(e.asInstanceOf[Err[E]].err)
+    case o: Ok[T]  => Right(o.value)
+    case e: Err[E] => Left(e.err)
 
   /**
    * Converts to `Either[E, T]`, applies a fail-fast computation `f`, and converts back to `Result`.
@@ -820,18 +720,27 @@ enum Result[+T, +E] extends IterableOnce[T] derives CanEqual:
   /**
    * Projects `Ok(t)` to `Seq(t)` and `Err(_)` to `Seq.empty`.
    *
-   * - satisfies Cat law: Natural transformation (`Result[_, E] ~> Seq`)
+   * @law: Natural transformation (`Result[_, E] ~> Seq`)
    * - `r.map(f).toSeq == r.toSeq.map(f)`
    */
   inline def toSeq: Seq[T] = self match
     case o: Ok[T] => Seq(o.value)
     case _        => Seq.empty
 
-
-
-
-
 object Result:
+  export Maybe.{isEmpty, isDefined, nonEmpty, fold, filter, filterNot, withFilter, collect, unzip, toList, toResult}
+
+  // Only lossless adapters participate in `into` lookup by default.
+  given eitherToResult: [T, E] => ToResult[T, E, Either[E, T]] = Result.fromEither(_)
+  given eitherFromResult: [T, E] => FromResult[T, E, Either[E, T]] = _.toEither
+  given optionToMaybe: [T] => ToMaybe[T, Option[T]] = _.toMaybe
+  given optionFromMaybe: [T] => FromMaybe[T, Option[T]] = _.toOption
+  given booleanToResult: ToResult[Unit, Unit, Boolean] =
+    case true  => Ok.unit
+    case false => Err.unit
+
+  // A bare Ok has error type Nothing. Both operands can widen to the Null channel.
+  given [A, B] => CanEqual[A, B] => CanEqual[Maybe[A], Maybe[B]] = CanEqual.derived
 
   object Ok:
     /** Shared `Ok(())` value for unit-returning results. */
@@ -845,36 +754,33 @@ object Result:
     /** Unwraps the contained `Ok` value. */
     inline def intoOk: T = ok.value
 
-    /** Widens this `Ok[T]` to `Result[T, E]`. */
-    inline def withErr[E]: Result[T, E] = ok
-
   extension [E](err: Err[E])
     /** Unwraps the contained `Err` value. */
     inline def intoErr: E = err.err
 
-    /** Widens this `Err[E]` to `Result[T, E]`. */
-    inline def withOk[T]: Result[T, E] = err
-
   /**
    * Lifts a value into `Ok`.
    *
-   * - satisfies Cat law: Applicative `pure`
+   * @law: Applicative `pure`
    */
   inline def ok[T, E](value: T): Result[T, E] = new Ok(value)
 
   /**
    * Lifts an error into `Err`.
    *
-   * - satisfies Cat law: ApplicativeError `raiseError`
+   * @law: ApplicativeError `raiseError`
    */
   inline def err[T, E](err: E): Result[T, E] = new Err(err)
 
   /**
-   * Combines two independent `Result`s with `f`, accumulating both errors via
-   * [[redef.typeclass.Semigroup]] in left-to-right order without allocating an
-   * intermediate `Tuple2` or `Ok`.
+   * Equivalent to `a.map2(b)(f)`. Evaluates both inputs and calls `f` only on two successes.
    *
-   * - satisfies Cat law: Applicative `map2` (`Result.map2(a, b)(f) == a.product(b).map(f)`)
+   * Two failures combine via [[redef.typeclass.Semigroup]] in left-to-right order.
+   *
+   * For two independent checks with individual errors, use `Result.map2(a.toErr(List), b.toErr(List))(f)`
+   * instead of opening an accumulation scope just to read both values.
+   *
+   * @law: Applicative `map2` (`Result.map2(a, b)(f) == a.product(b).map(f)`)
    */
   inline def map2[A, B, R, E: Semigroup](a: Result[A, E], b: Result[B, E])(inline f: (A, B) => R): Result[R, E] =
     a.map2(b)(f)
@@ -895,18 +801,13 @@ object Result:
       inline err: E
   ): Result[T, E] = if test then new Ok(ok) else new Err(err)
 
-  /**
-   * Converts a value of type `V` into `Result[T, E]` using a [[ToResult]] instance.
-   *
-   * - satisfies Cat law: Natural transformation (for lawful [[ToResult]] instances such as `Either`)
-   */
-  inline def from[T, E, V](v: V)(using toResult: ToResult[T, E, V]): Result[T, E] =
-    toResult(v)
+  /** Accepts a result unchanged or adapts a source such as `Either` at this parameter only. */
+  inline def from[T, E](value: into[Result[T, E]]): Result[T, E] = value
 
   /**
    * Converts a standard `Either[E, T]` into `Result[T, E]`.
    *
-   * - satisfies Cat law: Natural isomorphism with `Either[E, T]`
+   * @law: Natural isomorphism with `Either[E, T]`
    * - `Result.fromEither(r.toEither) == r`
    * - `Result.fromEither(e).toEither == e`
    */
@@ -917,20 +818,20 @@ object Result:
   /**
    * Converts an `Option[T]` into `Result[T, E]`, evaluating `ifNone` only when `None`.
    *
-   * - satisfies Cat law: Natural transformation (for a fixed pure `ifNone`)
+   * @law: Natural transformation (for a fixed pure `ifNone`)
    * - `Result.fromOption(opt.map(f), e) == Result.fromOption(opt, e).map(f)`
    */
   inline def fromOption[T, E](option: Option[T], inline ifNone: E): Result[T, E] = option match
     case Some(t) => new Ok(t)
     case None    => new Err(ifNone)
 
+  // Import-free syntax for fail-fast scopes. Only the label carries permission to exit.
+  //
+  // Callers can write `Result { a.ok + b.ok }` with **no extra imports**, while keeping the raw
+  // `boundary.Label[Result[T, E]]` directly in scope so `@tailrec` via `Result.break`
+  // works with zero wrapper allocation and full capture-checking protection.
   /**
    * Stateless syntax witness passed implicitly into [[Result.apply]] and [[Result.task]].
-   *
-   * Because `.ok`, `.bind`, and `.check` are member extensions on `EvalOps`, callers can
-   * write `Result { a.ok + b.ok }` with **no extra imports**, while keeping the raw
-   * `boundary.Label[Result[T, E]]` directly in scope so `@tailrec` via `Result.break`
-   * works with zero wrapper allocation and full capture-checking protection.
    */
   final class EvalOps private[Result] () extends caps.Pure:
     extension [A, E](inline result: Result[A, E])
@@ -948,43 +849,23 @@ object Result:
         case e: Err[E] => boundary.break(e)
         case _         => ()
 
-  private val evalOpsInstance: EvalOps = new EvalOps()
+  private val evalOps = new EvalOps()
 
-  private[Result] def evalOps: EvalOps = evalOpsInstance
 
+  // Stateless syntax witness passed implicitly into [[Result.unfold]].
+  //
+  // Enables zero-allocation unboxed CPS elimination of direct-style `Result` pipelines:
+  // both `onOk` and `onErr` run directly on unboxed primitives without allocating an
+  // intermediate `Ok` / `Err` wrapper at the end of the pipeline.
   /**
-   * Stateless syntax witness passed implicitly into [[Result.unfold]].
+   * Runs the selected handler after `body` and its `finally` blocks finish.
+   * If you already have a result `r`, use `r.fold(onOk, onErr)` instead of opening a scope for `r.ok`.
+   * Success needs no intermediate `Ok`. On failure, `.ok` exits with the existing `Err`.
+   * The label selects the error type. The handler never participates in implicit search.
    *
-   * Enables zero-allocation unboxed CPS elimination of direct-style `Result` pipelines:
-   * both `onOk` and `onErr` run directly on unboxed primitives without allocating an
-   * intermediate `Ok` / `Err` wrapper at the end of the pipeline.
-   */
-  final class UnfoldOps private[Result] () extends caps.Pure:
-    extension [A, E](inline result: Result[A, E])
-      /** Unwraps `Ok(value)` or exits the enclosing `Result.unfold` scope via `onErr`. */
-      inline def ok[R](using label: boundary.Label[R], onErr: E => R): A = result match
-        case o: Ok[A]  => o.value
-        case e: Err[E] => boundary.break(onErr(e.err))
-
-    /** Immediately exits the enclosing `Result.unfold` scope via `onErr(error)`. */
-    inline def raise[E, R](inline error: E)(using
-        label: boundary.Label[R],
-        onErr: E => R
-    ): Nothing =
-      boundary.break(onErr(error))
-
-  private val unfoldOpsInstance: UnfoldOps = new UnfoldOps()
-
-  private[Result] def unfoldOps: UnfoldOps = unfoldOpsInstance
-
-  /**
-   * Unboxed CPS eliminator for fail-fast direct-style computations.
+   * Unboxed CPS eliminator (`UnfoldOps`)
    *
-   * Runs `body` inside `boundary[R]`: on normal completion applies `onOk` directly to
-   * the unboxed `T`; on `r.ok` hitting `Err(e)` or `Result.unfold.raise(e)`, jumps
-   * directly to `onErr(e)` without allocating any intermediate `Ok` or `Err` wrapper.
-   *
-   * **Satisfies: Coproduct eliminator (`Result.unfold(f, g)(body) == Result(body).fold(f, g)`)**
+   * @law: Coproduct eliminator (`Result.unfold(f, g)(body) == Result(body).fold(f, g)`)**
    *
    * ```scala
    * import redef.data.Result
@@ -996,26 +877,28 @@ object Result:
    * ```
    */
   object unfold:
-    inline def apply[T, E, R](
-        inline onOk: T => R,
+    def apply[T, E, R](
+        onOk: T => R,
         onErr: E => R
-    )(inline body: (boundary.Label[R], E => R, UnfoldOps) ?=> T): R =
-      boundary[R]: label ?=>
-        onOk(body(using label, onErr, unfoldOps))
+    )(body: (boundary.Label[Err[E]], EvalOps) ?=> T): R =
+      val error = boundary[Err[E]]: label ?=>
+        return onOk(body(using label, evalOps))
+      onErr(error.err)
 
-    /** Immediately exits the enclosing `Result.unfold` scope via `onErr(error)`. */
-    inline def raise[E, R](inline error: E)(using
-        label: boundary.Label[R],
-        onErr: E => R
-    ): Nothing =
-      boundary.break(onErr(error))
+    /** Exit the nearest compatible fail-fast scope with `Err(error)`. */
+    inline def raise[E](inline error: E)(using label: boundary.Label[Err[E]]): Nothing =
+      Result.raise(error)
 
   /**
    * Direct-style **fail-fast** scope: short-circuits on the first `Err`.
    *
-   * No extra import is needed: the contextual [[EvalOps]] automatically provides `.ok`,
-   * `.bind`, and `.check`, while the raw `boundary.Label[Result[T, E]]` remains directly
-   * in scope for capture checking and `@tailrec` via `Result.break` or `boundary.break`.
+   * [[EvalOps]] supplies `.ok`, `.bind`, and `.check` without imports. Keep callbacks
+   * that use these exits inside the block. Enable capture checking in callers. The
+   * non-inline body lets Scala reject saved callbacks. Put `@tailrec` loops inside it.
+   *
+   * For a single dependent step, use `a.andThen(next)`. To combine errors from two
+   * independent checks, use `a.map2(b)(f)` instead of reading `.ok` in this block.
+   *
    * For error-accumulating direct style, use [[Result.accumulate]].
    *
    * ```scala
@@ -1027,8 +910,8 @@ object Result:
    * // sum == Ok(3)
    * ```
    */
-  inline def apply[T, E](
-      inline body: (boundary.Label[Result[T, E]], EvalOps) ?=> T
+  def apply[T, E](
+      body: (boundary.Label[Result[T, E]], EvalOps) ?=> T
   ): Result[T, E] =
     boundary[Result[T, E]]: label ?=>
       Ok(body(using label, evalOps))
@@ -1036,9 +919,12 @@ object Result:
   /**
    * Direct-style **fail-fast** scope for `Unit`-returning computations, returning the
    * shared [[Ok.unit]] on success.
+   *
+   * For two steps that return `Result[Unit, E]`, `first.andThen(_ => second())`
+   * skips `second()` on failure without opening a scope.
    */
-  inline def task[E](
-      inline body: (boundary.Label[Result[Unit, E]], EvalOps) ?=> Unit
+  def task[E](
+      body: (boundary.Label[Result[Unit, E]], EvalOps) ?=> Unit
   ): Result[Unit, E] =
     boundary[Result[Unit, E]]: label ?=>
       body(using label, evalOps)
@@ -1048,12 +934,7 @@ object Result:
   inline def raise[E](using label: boundary.Label[Err[E]])(inline error: E): Nothing =
     boundary.break(new Err(error))
 
-  /**
-   * Immediately exits the enclosing `Result` scope with a complete `Result` (fail-fast).
-   *
-   * Because `result` is an `inline` parameter and `label` is a direct `boundary.Label`,
-   * `Result.break(recursiveCall(...))` stays in tail position and is accepted by `@tailrec`.
-   */
+  /** Immediately exits the enclosing `Result` scope with a complete `Result` (fail-fast). */
   inline def break[T, E](using label: boundary.Label[Result[T, E]])(
       inline result: Result[T, E]
   ): Nothing =
@@ -1076,12 +957,7 @@ object Result:
     inline def raise[E](using label: boundary.Label[Err[E]])(inline error: E): Nothing =
       boundary.break(new Err(error))
 
-    /**
-     * Immediately exits the enclosing `Result` scope with a complete `Result`.
-     *
-     * Because `result` is an `inline` parameter, `break(recursiveCall(...))` stays in
-     * tail position and is accepted by `@tailrec`.
-     */
+    /** Immediately exits the enclosing `Result` scope with a complete `Result`. */
     inline def break[T, E](using label: boundary.Label[Result[T, E]])(
         inline result: Result[T, E]
     ): Nothing =
@@ -1094,113 +970,89 @@ object Result:
   /**
    * Direct-style **error-accumulating** scope and operations.
    *
-   * No extra import is needed: the contextual [[accumulate.Accumulator]] automatically
-   * provides `.acc` (for `Result[A, E]`, reusing existing `Err` boxes) and `.accErr` (for
-   * lifting a single bare error `E0` via `scala.collection.Factory[E0, E]`, e.g. into `List`,
-   * `Vector`, `Seq`, `Set`, `ArraySeq`). Combines all errors via
-   * [[redef.typeclass.Semigroup]], and exits with the combined `Err` when unwrapping an
-   * [[accumulate.Acc]] handle via `.ok`, calling [[accumulate.checkpoint]], or finishing the
-   * scope.
+   * For two checks that always run before you read either value, prefer `a.map2(b)(f)`.
+   * For individual errors, `a.toErr(List).map2(b.toErr(List))(f)` collects them in a list.
+   * To preserve a custom factory, use `a.toErr(factory).map2(b.toErr(factory))(f)` with
+   * the same [[redef.typeclass.Semigroup]] as the block.
+   *
+   * Keep the block for conditional checks and intermediate reads. Its [[accumulate.Accumulator]]
+   * supplies `.acc` for an existing error type `E` and `.accErr` to lift one error via
+   * `scala.collection.Factory[E0, E]`. Both register checks in execution order.
+   * A handle's `.toOption` inspects just that check. If any check failed, `.ok` exits
+   * with all errors so far and skips later checks. The block also checks for errors at the end.
+   *
+   * Enable `-language:experimental.captureChecking` in the calling project. Keep handles
+   * and callbacks that use them inside the block. Without capture checking, a saved
+   * callback can call `.ok` after its boundary has closed and throw an uncaught
+   * `scala.util.boundary.Break`. There is no runtime lifetime check.
+   *
+   * Here, a missing name does not prevent the consent check when the age is known:
    *
    * ```scala
    * import redef.data.Result
-   * import redef.typeclass.Semigroup.given
    *
-   * val a: Result[Int, String] = Result.err("bad a")
-   * val b: Result[Int, String] = Result.err("bad b")
-   * val sum: Result[Int, Vector[String]] = Result.accumulate:
-   *   val x = a.accErr
-   *   val y = b.accErr
-   *   x.ok + y.ok
-   * // sum == Err(Vector("bad a", "bad b"))
+   * @scala.annotation.experimental
+   * def register(name: Result[String, String], age: Result[Int, String], consent: Boolean) =
+   *   Result.accumulate[(String, Int), List[String]]:
+   *     val n = name.accErr
+   *     val a = age.accErr
+   *     if a.toOption.exists(_ < 18) then
+   *       Result.accumulate.ensure(consent, List("missing consent"))
+   *     (n.ok, a.ok)
+   * // register(Result.err("missing name"), Result.ok(16), false)
+   * // Err(List("missing name", "missing consent"))
    * ```
    */
+  @experimental
   object accumulate:
-
-    private[Result] object Missing
-
-    /**
-     * Unboxed deferred handle produced by `.acc` or `.accErr` inside a `Result.accumulate`
-     * scope (erases to raw payload or internal sentinel, avoiding `Acc` and `Some` wrappers).
-     *
-     * Calling `.ok` checkpoints the enclosing accumulator and exits with all accumulated
-     * errors if any check failed.
-     */
-    opaque type Acc[+A] = Any
-
-    object Acc:
-      private[Result] inline def some[A](inline a: A): Acc[A] = a
-      private[Result] val none: Acc[Nothing] = Missing
-
-      extension [A](self: Acc[A])
-        /** Returns `Some(a)` if this individual check succeeded, `None` otherwise. */
-        inline def toOption: Option[A] =
-          if self.asInstanceOf[AnyRef] eq Missing then None
-          else Some(self.asInstanceOf[A])
-
-        /**
-         * Checkpoints the enclosing [[Accumulator]] and returns the value `A`.
-         * If any error has been accumulated in the scope, exits with the combined `Err`.
-         */
-        inline def ok[E](using
-            inline acc: Accumulator[E],
-            inline label: boundary.Label[Err[E]]
-        ): A =
-          if acc.hasErrors then boundary.break(acc.buildErr)
-          self.asInstanceOf[A]
 
     /**
      * Scoped error-accumulation capability provided by [[accumulate.apply]].
      *
-     * Extends `caps.SharedCapability` so capture checking prevents closures capturing the
-     * accumulator from escaping its enclosing `Result.accumulate` block. Uses a lazy
-     * [[redef.typeclass.Semigroup.Builder]] on the third error so 0/1/2-error paths do
-     * not allocate a builder, and multi-error paths stay O(n).
+     * Owns the exit label and starts a [[redef.typeclass.Semigroup.Builder]] on the third error.
      *
      * Member extensions `.acc` and `.accErr` are resolved automatically inside the scope with
      * **no extra imports**.
      */
-    final class Accumulator[E] private[Result] (
+    final class Accumulator[E] private[accumulate] (
+        private val label: boundary.Label[Err[E]],
         private val semigroup: E is Semigroup
-    ) extends caps.SharedCapability, caps.Stateful:
+    ) extends caps.Stateful:
+      self: Accumulator[E]^ =>
+
+      /** A deferred check owned by this accumulator. Reuses the checked `Result`. */
+      opaque type Acc[+A] = Result[A, E]
+
+      extension [A](handle: Acc[A])
+        /** Observes this check alone, even if other checks failed. */
+        def toOption: Option[A] = handle.toOption
+
+        /** Checkpoints the originating block, even when read inside another block. */
+        def ok: A =
+          checkpoint()
+          handle match
+            case Ok(value) => value
+            case e: Err[E] => boundary.break(e)(using label)
+
       private var state: Int = 0 // 0 = empty, 1 = single Err, 2 = two errors (deferred combine), 3 = builder active
       private var firstErr: Err[E] | Null = null
-      private var secondErr: Any = null
+      private var secondErr: Err[E] | Null = null
       private var builder: Semigroup.Builder[E] | Null = null
 
       /** Records an error into this accumulator without exiting immediately. */
-      update def record(e: E): Unit =
-        val s = state
-        if s == 0 then
-          state = 1
-          firstErr = new Err(e)
-        else if s == 1 then
-          state = 2
-          secondErr = e
-        else if s == 2 then
-          val b = semigroup.newBuilder(firstErr.nn.err)
-          b.addOne(secondErr.asInstanceOf[E])
-          b.addOne(e)
-          builder = b
-          firstErr = null
-          secondErr = null
-          state = 3
-        else
-          builder.nn.addOne(e)
+      update def record(e: E): Unit = recordExisting(new Err(e))
 
-      // // The compiler-generated inline accessor cannot call an update method.
-      // @publicInBinary
-      private[Result] update def recordExisting(err: Err[E]): Unit =
+      private update def recordExisting(err: Err[E]): Unit =
         val s = state
         if s == 0 then
           state = 1
           firstErr = err
         else if s == 1 then
           state = 2
-          secondErr = err.err
+          secondErr = err
         else if s == 2 then
           val b = semigroup.newBuilder(firstErr.nn.err)
-          b.addOne(secondErr.asInstanceOf[E])
+          b.addOne(secondErr.nn.err)
           b.addOne(err.err)
           builder = b
           firstErr = null
@@ -1210,84 +1062,63 @@ object Result:
           builder.nn.addOne(err.err)
 
       /** Records `error` (evaluated lazily) when `test` is `false`, without exiting immediately. */
-      inline def ensure(test: Boolean, inline error: E): Unit =
+      update def ensure(test: Boolean, error: => E): Unit =
         if !test then record(error)
 
-      private[Result] def hasErrors: Boolean = state != 0
-
-      private[Result] def buildErr: Err[E] =
-        val s = state
-        if s == 1 then firstErr.nn
-        else if s == 2 then new Err(semigroup.combine(firstErr.nn.err, secondErr.asInstanceOf[E]))
-        else new Err(builder.nn.result())
-
       /** Exits the enclosing `Result.accumulate` scope with all errors recorded so far, if any. */
-      inline def checkpoint()(using inline label: boundary.Label[Err[E]]): Unit =
-        if hasErrors then boundary.break(buildErr)
+      private[accumulate] def checkpoint(): Unit =
+        if state != 0 then
+          val failure =
+            if state == 1 then firstErr.nn
+            else if state == 2 then new Err(semigroup.combine(firstErr.nn.err, secondErr.nn.err))
+            else new Err(builder.nn.result())
+          boundary.break(failure)(using label)
 
-      extension [A](inline result: Result[A, E])
-        /**
-         * Evaluates `result`: if `Err(e)`, records `e` into this accumulator (reusing the
-         * existing `Err` box) without exiting; returns an unboxed [[Acc]] handle whose `.ok`
-         * checkpoints and unwraps.
-         */
-        inline def acc: Acc[A] = result match
-          case o: Ok[A] => Acc.some(o.value)
-          case e: Err[E] =>
-            recordExisting(e)
-            Acc.none
+      extension [A](result: Result[A, E])
+        /** Records a failure once without exiting. */
+        update def acc: Acc[A] =
+          result match
+            case e: Err[E] => recordExisting(e)
+            case Ok(_) => ()
+          result
 
-      extension [A, E0](inline result: Result[A, E0])
+      extension [A, E0](result: Result[A, E0])
         /**
-         * Evaluates `result`: if `Err(e)`, lifts the single error `e` into `E` via
-         * `scala.collection.Factory[E0, E]` (e.g. `List`, `Vector`, `Seq`, `Set`, `ArraySeq`)
-         * and records it into this accumulator without exiting.
+         * Equivalent to `result.toErr(factory).acc`. Register independent checks before reading `.ok`.
+         * If `a` fails, `a.accErr.ok + b.accErr.ok` skips the registration of `b`.
+         * Use `a.toErr(factory).map2(b.toErr(factory))(_ + _)` to include both errors.
          */
-        inline def accErr(using factory: Factory[E0, E]): Acc[A] = result match
-          case o: Ok[A] => Acc.some(o.value)
-          case e: Err[E0] =>
-            val b = factory.newBuilder
-            b += e.err
-            record(b.result())
-            Acc.none
+        update def accErr(using factory: Factory[E0, E]): Acc[A] = result.toErr(factory).acc
 
     /**
      * Runs `body` in an error-accumulating direct-style scope backed by `E is Semigroup`.
      *
-     * Keeping the `boundary.Label` directly in scope lets Scala turn local exits such as
-     * the final checkpoint into direct jumps.
+     * Keep both `apply` and `body` non-inline so capture checking can reject escaping callbacks.
      *
      * If any error was recorded during `body` (even without calling `.ok`), returns the
      * combined `Err`; otherwise returns `Ok(result)`.
      */
-    inline def apply[T, E: Semigroup as sg](
-        inline body: (boundary.Label[Result[T, E]], Accumulator[E]) ?=> T
+    def apply[T, E: Semigroup as sg](
+        body: Accumulator[E]^ ?=> T
     ): Result[T, E] =
       boundary[Result[T, E]]: label ?=>
-        val acc = new Accumulator[E](sg)
-        val result = body(using label, acc)
+        val acc: Accumulator[E]^ = new Accumulator[E](label, sg)
+        val result = body(using acc)
         acc.checkpoint()
         Ok(result)
 
     /** Records an error into the enclosing [[Accumulator]] without exiting immediately. */
-    def record[E](error: E)(using acc: Accumulator[E]): Unit =
+    def record[E](error: E)(using acc: Accumulator[E]^): Unit =
       acc.record(error)
 
     /** Records `error` (evaluated lazily) when `test` is `false`, without exiting immediately. */
-    inline def ensure[E](test: Boolean, inline error: E)(using acc: Accumulator[E]): Unit =
+    def ensure[E](test: Boolean, error: => E)(using acc: Accumulator[E]^): Unit =
       acc.ensure(test, error)
-
-    /** Exits the enclosing `Result.accumulate` scope with all errors recorded so far, if any. */
-    inline def checkpoint[E](using
-        inline acc: Accumulator[E],
-        inline label: boundary.Label[Err[E]]
-    ): Unit =
-      if acc.hasErrors then boundary.break(acc.buildErr)
 
   /**
    * Lifts two `Equiv` instances onto `Result[T, E]` without changing standard equality or hashing.
    *
-   * - satisfies Cat law: Equivalence relation (reflexive, symmetric, transitive)
+   * @law: Equivalence relation (reflexive, symmetric, transitive)
    * when both `okEquiv` and `errEquiv` are equivalence relations.
    */
   def equiv[T, E](using okEquiv: Equiv[T], errEquiv: Equiv[E]): Equiv[Result[T, E]] =
@@ -1365,15 +1196,20 @@ object Result:
    * Traverses `inputs` once in order, accumulating all errors via [[redef.typeclass.Semigroup]]
    * or returning `Ok(values)` when every step succeeds.
    *
+   * Prefer `traverse` to a left fold with `map2` over many checks. The built-in `List`
+   * builder avoids copying the growing error list at each step. For individual errors,
+   * [[Result.traverseAll]] collects them directly without a singleton list per failure.
+   *
    * Preserves the input collection shape for any `Iterable` with a `scala.collection.Factory`
    * (e.g. `List`, `Vector`, `Seq`, `Set`, `ArraySeq`, `LazyList`), and materializes single-pass
    * `Iterator` / `IterableOnce` inputs into `List`. Accepts capability-capturing iterables
    * (`CC[A]^`) since `inputs` is consumed strictly within this call.
    *
-   * - satisfies Cat law: Applicative Traverse (accumulating)
+   * @law: Applicative Traverse (accumulating)
+   * - For ordered sequences, this is an accumulating applicative traversal.
    * - Identity: `traverse(xs)(Ok(_)) == Ok(xs)` (for shape-preserving `Iterable` inputs)
-   * - Chunk homomorphism: combining `traverse(xs)(f)` and `traverse(ys)(f)` with `++` on successes
-   *   and `sg.combine` on errors equals `traverse(xs ++ ys)(f)`.
+   * - Chunk homomorphism: For sequences, combining `traverse(xs)(f)` and `traverse(ys)(f)` with `++` on successes
+   *   and `sg.combine` on errors equals `traverse(xs ++ ys)(f)`. Set union can remove inputs.
    */
   def traverse[CC[X] <: IterableOnce[X], A, T, E](inputs: CC[A]^)(f: A => Result[T, E])(using
       B: TraverseBuilder[CC, T],
@@ -1382,7 +1218,7 @@ object Result:
     val values = B.newBuilder(inputs.knownSize)
     var errState = 0 // 0 = no error, 1 = single Err reused, 2 = two errors, 3 = builder active
     var firstErr: Err[E] | Null = null
-    var secondErr: Any = null
+    var secondErr: Err[E] | Null = null
     var errBuilder: Semigroup.Builder[E] | Null = null
     val it = inputs.iterator
     while it.hasNext do
@@ -1395,11 +1231,11 @@ object Result:
             firstErr = e
             errState = 1
           else if errState == 1 then
-            secondErr = e.err
+            secondErr = e
             errState = 2
           else if errState == 2 then
             val b = sg.newBuilder(firstErr.nn.err)
-            b.addOne(secondErr.asInstanceOf[E])
+            b.addOne(secondErr.nn.err)
             b.addOne(e.err)
             errBuilder = b
             firstErr = null
@@ -1409,14 +1245,17 @@ object Result:
             errBuilder.nn.addOne(e.err)
     if errState == 0 then Ok(values.result())
     else if errState == 1 then firstErr.nn
-    else if errState == 2 then new Err(sg.combine(firstErr.nn.err, secondErr.asInstanceOf[E]))
+    else if errState == 2 then new Err(sg.combine(firstErr.nn.err, secondErr.nn.err))
     else new Err(errBuilder.nn.result())
 
   /**
    * Sequences a collection of `Result`s, accumulating all errors via [[redef.typeclass.Semigroup]]
    * and preserving the collection shape for `Iterable` inputs.
    *
-   * - satisfies Cat law: Applicative Traverse (`sequence == traverse(_)(identity)`)
+   * For a list of inputs, `Result.traverse(xs)(check)` avoids the intermediate list
+   * in `Result.sequence(xs.map(check))`.
+   *
+   * @law: Applicative Traverse (`sequence == traverse(_)(identity)`)
    */
   def sequence[CC[X] <: IterableOnce[X], T, E](inputs: CC[Result[T, E]]^)(using
       B: TraverseBuilder[CC, T],
@@ -1433,7 +1272,9 @@ object Result:
    * yields `Result[Seq[T], Seq[E]]`, and `Set[A]` yields `Result[Set[T], Set[E]]`. Single-pass
    * `Iterator` / `IterableOnce` inputs materialize into `Result[List[T], List[E]]`.
    *
-   * - satisfies Cat law: Applicative Traverse (over the target collection's free Semigroup)
+   * - Sequences keep duplicate errors in encounter order. A set keeps only distinct errors.
+   *
+   * @law: Applicative Traverse (over the target collection's free Semigroup)
    * - Identity: `traverseAll(xs)(Ok(_)) == Ok(xs)` (for shape-preserving `Iterable` inputs)
    * - Chunk homomorphism: for sequence collections (`List`, `Vector`, `Seq`), combining
    *   `traverseAll(xs)(f)` and `traverseAll(ys)(f)` with `++` on both branches equals
@@ -1474,11 +1315,9 @@ object Result:
      * Extracts the payload when both branches have the same type `A`.
      * Resolved automatically via `Result`'s companion without `import Result.*`.
      *
-     * - satisfies Cat law: Coproduct eliminator (codiagonal `∇: A + A -> A`, `r.merge == r.fold(identity, identity)`)
+     * @law: Coproduct eliminator (codiagonal `∇: A + A -> A`, `r.merge == r.fold(identity, identity)`)
      */
-    inline def merge: A = r match
-      case o: Ok[A] => o.value
-      case e        => e.asInstanceOf[Err[A]].err
+    inline def merge: A = r.fold(a => a, e => e)
 
   /** Opt-in conversions and boxed payload equality wrappers. */
   object Conversions:
@@ -1487,7 +1326,7 @@ object Result:
       /**
        * Converts `Option[T]` to `Result[T, E]`, evaluating `error` only on `None`.
        *
-       * - satisfies Cat law: Natural transformation (for a fixed pure `error`)
+       * @law: Natural transformation (for a fixed pure `error`)
        * - `opt.map(f).okOr(e) == opt.okOr(e).map(f)`
        */
       inline def okOr[E](inline error: E): Result[T, E] = Result.fromOption(option, error)
@@ -1504,6 +1343,7 @@ object Result:
      * Opt-in boxed payload equality and hashing for `Result` (and `Ok` / `Err`).
      *
      * Uses `java.util.Objects.equals` / `Objects.hashCode` on boxed payloads so that:
+     *
      * - `Double.NaN` and `Float.NaN` are reflexive (`Boxed(Ok(Double.NaN)) == Boxed(Ok(Double.NaN))`)
      * - `+0.0` and `-0.0` remain distinct
      * - Widened numeric types (e.g. `1`, `1L`, `1.0`) preserve transitive hash-table keys
@@ -1550,42 +1390,38 @@ end Result
 
 export Result.{Ok, Err}
 
-/**
- * Type class converting a `Result[T, E]` to a value of type `V`.
- *
- * Used by [[Result.to]].
- */
-trait FromResult[-T, -E, +V]:
-  def apply(result: Result[T, E]): V
+/** An adapter for both [[Result.to]] and parameters of type `into[V]`. */
+trait FromResult[-T, -E, V]
+    extends Conversion[Result[T, E], into[V]], FromResult.Projection[Result[T, E], V]:
+  override def apply(result: Result[T, E]): V
 
 object FromResult:
 
   /**
-   * Converts `Result[T, E]` into `Option[T]`.
-   *
-   * - satisfies Cat law: Natural transformation (`Result[_, E] ~> Option`)
+   * Explicit `.to[V]` does not require an implicit conversion. Keep `V` invariant so a
+   * projection to `Maybe[T]` cannot erase an error when widening to `Result[T, E | Null]`.
    */
-  given optionFromResult: [T, E] => FromResult[T, E, Option[T]] =
-    case Ok(t)  => Some(t)
-    case Err(_) => None
+  trait Projection[-R <: Result[?, ?], V]:
+    def apply(result: R): V
+
+  given widenResult: [T, E] => Projection[Result[T, E], Result[T, E]] = r => r
+
+  // For a Maybe, widening and the lossless Option adapter already cover these targets.
+  given maybeFromResult: [T, E] => NotGiven[E <:< Null] => Projection[Result[T, E], Maybe[T]] = _.toMaybe
 
   /**
-   * Converts `Result[T, E]` into `Either[E, T]`.
+   * Converts `Result[T, E]` into `Option[T]`.
    *
-   * - satisfies Cat law: Natural isomorphism
+   * @law: Natural transformation (`Result[_, E] ~> Option`)
    */
-  given eitherFromResult: [T, E] => FromResult[T, E, Either[E, T]] =
-    case Ok(t)  => Right(t)
-    case Err(e) => Left(e)
+  given optionFromResult: [T, E] => NotGiven[E <:< Null] => Projection[Result[T, E], Option[T]] = _.toOption
 
   /**
    * Converts `Result[T, E]` into `Seq[T]`.
    *
-   * - satisfies Cat law: Natural transformation (`Result[_, E] ~> Seq`)
+   * @law: Natural transformation (`Result[_, E] ~> Seq`)
    */
-  given seqFromResult: [T, E] => FromResult[T, E, Seq[T]] =
-    case Ok(t)  => Seq(t)
-    case Err(_) => Seq.empty
+  given seqFromResult: [T, E] => Projection[Result[T, E], Seq[T]] = _.toSeq
 
 end FromResult
 
@@ -1594,27 +1430,5 @@ end FromResult
  *
  * Used by [[Result.from]].
  */
-trait ToResult[+T, +E, -V]:
-  def apply(value: V): Result[T, E]
-
-object ToResult:
-
-  /**
-   * Converts `Either[E, T]` into `Result[T, E]`.
-   *
-   * - satisfies Cat law: Natural isomorphism
-   */
-  given eitherToResult: [T, E] => ToResult[T, E, Either[E, T]] =
-    case Right(ok) => Ok(ok)
-    case Left(e)   => Err(e)
-
-  /**
-   * Converts `Boolean` into `Result[Unit, Unit]` (`true` -> `Ok(())`, `false` -> `Err(())`).
-   *
-   * - satisfies Cat law: Bijection between `Boolean` and `Unit + Unit`
-   */
-  given booleanToResult: ToResult[Unit, Unit, Boolean] =
-    case true  => Ok.unit
-    case false => Err.unit
-
-end ToResult
+trait ToResult[+T, +E, -V] extends Conversion[V, into[Result[T, E]]]:
+  override def apply(value: V): Result[T, E]

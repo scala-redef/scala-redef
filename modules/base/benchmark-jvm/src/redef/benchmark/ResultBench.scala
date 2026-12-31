@@ -3,15 +3,14 @@ package redef.benchmark
 import java.util.concurrent.TimeUnit
 import org.openjdk.jmh.annotations.*
 import redef.typeclass.Semigroup.given
-import redef.data.{Err, Ok, Result}
+import redef.data.{Err, Maybe, Ok, Result, maybe}
 
 /**
- * Regression JMH benchmarks for stable `redef.data.Result`.
+ * Regression JMH benchmarks for `redef.data.Result` and `Maybe`.
  *
  * Measures construction, pattern matching, functor/bifunctor transforms,
  * error-accumulating applicative operations (`product`, `ap`, `traverse`),
- * sequential chaining (`andThen`), fold elimination, and both direct-style
- * scopes (`Result { ... }` fail-fast and `Result.accumulate { ... }`).
+ * sequential chaining (`andThen`), fold elimination, and direct-style scopes.
  */
 @State(Scope.Thread)
 @BenchmarkMode(Array(Mode.AverageTime))
@@ -25,6 +24,8 @@ class ResultBench extends scala.caps.Stateful:
 
   private val inputs = new Array[Int](1024)
   private val results = new Array[Result[Int, Int]](inputs.length)
+  private val maybes = new Array[Maybe[Int]](inputs.length)
+  private val tasks = new Array[Result[Unit, Int]](inputs.length)
   private val listResults = new Array[Result[Int, List[Int]]](inputs.length)
   private val batch = new Array[List[Int]](64)
   private val vectorBatch = new Array[Vector[Int]](64)
@@ -53,6 +54,8 @@ class ResultBench extends scala.caps.Stateful:
 
     for i <- inputs.indices do
       results(i) = makeResult(inputs(i))
+      maybes(i) = results(i).toMaybe
+      tasks(i) = results(i).andThen(_ => Ok.unit)
       listResults(i) = makeListResult(inputs(i))
 
     for i <- batch.indices do
@@ -85,6 +88,9 @@ class ResultBench extends scala.caps.Stateful:
 
   @Benchmark update def pipelineFold(): Int =
     makeResult(inputs(next())).fold(x => (x + 1) * 2, _ => -1)
+
+  @Benchmark update def pipelineFoldFromResult(): Int =
+    results(next()).fold(x => (x + 1) * 2, _ => -1)
 
   @Benchmark update def pipelineUnfoldCps(): Int =
     val n = inputs(next())
@@ -122,12 +128,32 @@ class ResultBench extends scala.caps.Stateful:
     val b = vectorBatch(next() & (vectorBatch.length - 1))
     Result.traverseAll(b)(makeResult)
 
-  // Direct style: fail-fast vs accumulating (zero extra imports)
+  // Load both prebuilt operands before entering the scope or the andThen control.
+  @Benchmark update def andThenFailFast(): Any =
+    val i = next()
+    val a = results(i)
+    val b = results((i + 1) & (inputs.length - 1))
+    a.andThen(x => b.map(y => x + y))
+
   @Benchmark update def directFailFast(): Any =
     val i = next()
     val a = results(i)
     val b = results((i + 1) & (inputs.length - 1))
     Result[Int, Int] { a.ok + b.ok }
+
+  @Benchmark update def directMaybe(): Any =
+    val i = next()
+    val a = maybes(i)
+    val b = maybes((i + 1) & (inputs.length - 1))
+    maybe[Int] { a.ok + b.ok }
+
+  @Benchmark update def directTask(): Any =
+    val i = next()
+    val a = tasks(i)
+    val b = tasks((i + 1) & (inputs.length - 1))
+    Result.task[Int]:
+      a.check
+      b.check
 
   @Benchmark update def directAccumulate(): Any =
     val i = next()

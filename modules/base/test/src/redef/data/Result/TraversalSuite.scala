@@ -22,14 +22,28 @@ object ResultTraversalSuite extends TestSuite:
         setResult == Err(Set(-2, -4))
       )
 
-    test("accumulating traverse, product and ap combine errors with Semigroup"):
+    test("ap puts the function error first and product, combine and sequence use input order"):
       import redef.typeclass.Semigroup.given
-      val a: Result[Int, List[String]] = Err(List("a"))
-      val b: Result[Int, List[String]] = Err(List("b"))
+      val a: Result[String, List[String]] = Err(List("a"))
+      val b: Result[String, List[String]] = Err(List("b"))
+      val f: Result[String => Int, List[String]] = Err(List("function"))
+      val left: Result[String, List[String]] = Ok("left")
+      val right: Result[String, List[String]] = Ok("right")
+      assert(a.ap(f) == Err(List("function", "a")))
       assert(a.product(b) == Err(List("a", "b")))
+      assert(left.combine(right) == Ok("leftright"))
+      assert(a.combine(b) == Err(List("a", "b")))
       assert(a.findOk(b) == Err(List("a", "b")))
-      assert(a.findOk(Ok(1)) == Ok(1))
-      assert(Result.sequence(List(a, Ok(2), b)) == Err(List("a", "b")))
+      assert(a.findOk(left) == left)
+      assert(Result.sequence(List(a, right, b)) == Err(List("a", "b")))
+
+    test("a null error payload participates in both pair and builder accumulation"):
+      import redef.typeclass.Semigroup
+      type Error = String | Null
+      given Error is Semigroup = Semigroup.instance[Error]((x, y) => s"$x:$y")
+      val inputs: List[Result[Int, Error]] = List(Err("a"), Ok(1), Err(null), Err("b"), Err("c"))
+      assert(Result.sequence(inputs.take(3)).errOption.contains("a:null"))
+      assert(Result.sequence(inputs).errOption.contains("a:null:b:c"))
 
     test("sequence uses the caller's Semigroup for three or more errors"):
       import redef.typeclass.Semigroup

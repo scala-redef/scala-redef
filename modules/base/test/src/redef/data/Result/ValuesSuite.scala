@@ -13,6 +13,13 @@ object ResultValuesSuite extends utest.TestSuite:
   private val err: Result[Int, String] = Err("bad")
 
   val tests = Tests:
+    test("withOk and withErr widen or replace only the selected branch"):
+      var calls = 0
+      def replacement(): Int = { calls += 1; 42 }
+      assert((ok.withOk[AnyVal] eq ok), (err.withErr[AnyRef] eq err))
+      assert((err.withOk(replacement()) eq err), (ok.withErr(replacement()) eq ok), calls == 0)
+      assert(ok.withOk(replacement()) == Ok(42), err.withErr(replacement()) == Err(42), calls == 2)
+
     test("disambiguators"):
       assert(ok.isOk, !err.isOk, !ok.isErr, err.isErr)
       // Steps' isErrOr and isOkAnd are aliases for forall and exists.
@@ -59,9 +66,9 @@ object ResultValuesSuite extends utest.TestSuite:
         tapped += 1
         Err("other")
 
-      assert(ok.and(err) == Err("bad"), err.and(ok) == Err("bad"), ok.and(ok) == Ok((1, 1)))
-      assert(err.and(other) == Err("bad"), tapped == 0)
-      assert(ok.and(other) == Err("other"), tapped == 1)
+      assert(ok.zip(err) == Err("bad"), err.zip(ok) == Err("bad"), ok.zip(ok) == Ok((1, 1)))
+      assert(err.zip(other) == Err("bad"), tapped == 0)
+      assert(ok.zip(other) == Err("other"), tapped == 1)
 
       tapped = 0
       assert(ok.andTrace(err) == Err(Right("bad")))
@@ -69,10 +76,6 @@ object ResultValuesSuite extends utest.TestSuite:
       assert(ok.andTrace(ok) == Ok((1, 1)))
       assert(err.andTrace(other) == Err(Left("bad")), tapped == 0)
       assert(ok.andTrace(other) == Err(Right("other")), tapped == 1)
-
-      assert(err.zip(ok) == Err(List("bad")), ok.zip(err) == Err(List("bad")))
-      assert(ok.zip(Ok(2)) == Ok((1, 2)))
-      assert(err.zip(Err("other")) == Err(List("bad", "other")))
 
       val empty: Result[EmptyTuple, Nothing] = Ok(EmptyTuple)
       val errors: Result[EmptyTuple, List[String]] = Err(List("other"))

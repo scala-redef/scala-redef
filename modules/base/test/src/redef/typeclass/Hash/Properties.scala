@@ -2,22 +2,20 @@ package redef
 
 import org.scalacheck.{Prop, Properties}
 import org.scalacheck.Prop.forAll
-import redef.data.{Err, Ok, Optional, Present, Result}
+import redef.data.{Err, Maybe, Ok, Result}
 import redef.typeclass.*
 import scala.util.hashing.Hashing
 
 object HashProperties extends Properties("Hash"):
   property("strict equality follows payload evidence without requiring a custom Eq") = Prop:
     import scala.language.strictEquality
-    import redef.data.{Just, Maybe}
     import Result.Conversions.BoxedEquality.*
     val r: Result[Int, String] = Ok(1)
-    val m: Maybe[Int] = Just(1)
-    val o: Optional[Int] = Present(1)
+    val m: Maybe[Int] = Ok(1)
     val other: Result[Int, String] = Err("bad")
-    r != other && r.boxedKey != other.boxedKey && m == (Just(1): Maybe[Int]) &&
-    o != Optional.empty[Int] && Present(1) != Present(2) && Just(1) != Just(2) &&
-    r.contains(1L) && o.contains(1L) &&
+    r != other && r.boxedKey != other.boxedKey && m == Ok(1) &&
+    m != Maybe.empty[Int] && Ok(1) != Ok(2) &&
+    r.contains(1L) && m.contains(1L) &&
     !Hash[Result[Int, String]].equiv(r, other)
 
   property("Hash defaults to Scala equality and ## across numeric representations") = forAll: (x: Int) =>

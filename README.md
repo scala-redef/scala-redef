@@ -32,20 +32,21 @@ Mill and Bazel use Scala 3.10.0 with these compiler flags by default:
 - `-Wsafe-init`
 - `-Werror`
 - `-Yexplicit-nulls`
+- `-language:strictEquality`
 - `-language:experimental.captureChecking`
 - `-language:experimental.separationChecking`
 - `-language:experimental.modularity`
 - `-language:experimental.erasedDefinitions`
 - `-language:experimental.pureFunctions`
 - `-language:experimental.inlineTraits`
-- `-language:experimental`
+- `-language:experimental.specializedTraits`
+- `-language:experimental.saferExceptions` (only applicable on JVM backend)
 
 Scala 3.9 supports `scala.Conversion.into` without a language flag. Before 3.9, you needed to enable it with
 `-language:experimental.into`.
 
-Downstream modules must use the five `-language:experimental.*` flags listed
-above to match the `redef` language baseline. No blanket `-experimental` flag
-is necessary. Capture checking alone does not enable experimental APIs.
+Use the same language flags in downstream modules. With these settings, no separate
+`-experimental` flag is necessary. Capture checking alone does not enable experimental APIs.
 
 ## Principles
 

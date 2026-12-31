@@ -27,7 +27,13 @@ object Raise:
   def option[A](body: Raise[Any] ?=> A): Option[A] =
     result[Any, A](body).toOption
 
-  /** Give each element its own exit point so later elements still run after an error. */
+  /**
+   * Gives each element its own handler so later checks still run after `raise`.
+   * For a single input, returning `Err(e)` gives `Right(List(Err(e)))`.
+   * Calling `raise(e)` gives `Left(List(e))`.
+   * If `check` already returns a `Result`, use `Result.traverseAll(xs)(check).toEither`
+   * to collect its errors without a handler per element.
+   */
   def accumulate[E, A, B](xs: List[A])(f: A => Raise[E] ?=> B): Either[List[E], List[B]] =
     Result.traverseAll(xs)(a => result[E, B](f(a))).toEither
 

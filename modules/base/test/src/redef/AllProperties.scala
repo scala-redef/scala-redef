@@ -3,7 +3,7 @@ import redef.*
 
 object AllProperties:
   val shared = List(
-    MaybeProperties, OptionalProperties, ResultProperties, LogarithmsProperties,
+    MaybeProperties, ResultProperties, LogarithmsProperties,
     BitwiseProperties, FunctorProperties, HashProperties, MonoidProperties,
     RaiseProperties, RingProperties, SemigroupProperties
   )

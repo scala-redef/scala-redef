@@ -2,8 +2,10 @@ index: index.md
 subsection:
   - title: Why redef
     page: why.md
-  - title: Maybe, Optional, and Option
-    page: maybe-optional-option.md
+  - title: Maybe and Option
+    page: maybe-option.md
+  - title: Result and Maybe equality
+    page: product-equality.md
   - title: Glossary
     page: glossary.md
   - title: Open questions

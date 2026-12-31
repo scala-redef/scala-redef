@@ -35,6 +35,32 @@ Run these commands from the `scala-redef` repository root. The default task runs
 REDEF_OPT_INLINE=1 ./mill redef.modules.base.benchmark.jvm '.*(productAccumulate|map2Accumulate|traverseAccumulate|pipelineAndThen)$' -prof gc -foe true
 ```
 
+## Result scopes
+
+Run all five scopes and their controls with an extra rare-error profile:
+
+```sh
+./mill redef.modules.base.benchmark.jvm '.*ResultBench\.(direct.*|andThenFailFast|map2Accumulate|pipeline(FoldFromResult|Unfold.*))$' \
+  -t 1 -f 3 -p errorPercent=0,1,50,100 -prof gc -foe true
+```
+
+[ResultBench](src/redef/benchmark/ResultBench.scala) shuffles 1,024 inputs with seed 42. `errorPercent` applies to individual inputs.
+The pair benchmarks read adjacent inputs and wrap at the end. At 1% and 50%, respectively, 20 and 757 pairs fail per cycle.
+The [tests](test/src/redef/benchmark/ResultBenchSuite.scala) compare the outputs over each full cycle.
+
+| Scope benchmark            | Work per invocation                                                                            | Matched control without a scope                         |
+| -------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `directFailFast`           | Add two prebuilt results or return the first error.                                            | `andThenFailFast` uses `andThen` and `map`.             |
+| `directMaybe`              | Add two present values or stop at the first absence.                                           | None                                                    |
+| `directTask`               | Call `.check` on both inputs or stop at the first error. Success returns the shared `Ok.unit`. | None                                                    |
+| `directAccumulate`         | Register both results with `.acc` before reading `.ok`.                                        | `map2Accumulate` uses the same prebuilt lists.          |
+| `directAccumulateLift`     | Lift each bare error into a list with `.accErr`.                                               | None                                                    |
+| `pipelineUnfoldFromResult` | Read one prebuilt result and return an `Int`.                                                  | `pipelineFoldFromResult` uses `fold` on the same input. |
+| `pipelineUnfoldCps`        | Read a raw `Int` and call `raise` on failure.                                                  | None                                                    |
+
+Each invocation includes the cursor update and input loads. JMH consumes the returned object for pairs and a primitive for pipelines.
+Compare allocations within the same workload. The returned `Ok` and boxed sum also count toward the total.
+
 ## Fixed-width arithmetic
 
 [ArithmeticBench](src/redef/benchmark/ArithmeticBench.scala) uses the same 2,048 seeded pairs for `Byte`, `Short`, `Int` and `Long`.
@@ -48,11 +74,11 @@ Use it only as a timing control. `SatShift` returns the input for nonpositive co
 
 All `Mixed` variants evaluate `(x +% y) -| y`. The four width-specific variants use one width per JMH fork.
 
-| Suffix | How the benchmark calls the operations |
-| --- | --- |
-| `DirectMixed` | Calls the concrete extensions. |
-| `Mixed` | Scala expands an `inline` method with a `FixedWidthInt` bound. |
-| `GenericMixed` | Calls an ordinary generic method. HotSpot can inline the call and eliminate boxing. |
+| Suffix          | How the benchmark calls the operations                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `DirectMixed`   | Calls the concrete extensions.                                                                                     |
+| `Mixed`         | Scala expands an `inline` method with a `FixedWidthInt` bound.                                                     |
+| `GenericMixed`  | Calls an ordinary generic method. HotSpot can inline the call and eliminate boxing.                                |
 | `NoInlineMixed` | JMH prevents HotSpot from inlining the generic helper. This control includes the call and any boxing that remains. |
 
 ### Multiple widths at one call site

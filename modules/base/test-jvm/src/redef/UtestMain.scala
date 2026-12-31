@@ -6,8 +6,7 @@ object UtestMain:
   def main(args: Array[String]): Unit =
     val suites = Seq(
       "TrySuite" -> TrySuite.tests,
-      "OptionalTestSuite" -> OptionalTestSuite.tests,
-      "ExperimentalOptionalUnsafeSuite" -> ExperimentalOptionalUnsafeSuite.tests,
+      "MaybeTestSuite" -> MaybeTestSuite.tests,
       "ResultUnsafeSuite" -> ResultUnsafeSuite.tests,
       "ResultCaptureSuite" -> ResultCaptureSuite.tests,
       "ResultTraversalSuite" -> ResultTraversalSuite.tests,

@@ -5,7 +5,7 @@ import scala.language.experimental.saferExceptions
 import scala.reflect.TypeTest
 import org.scalacheck.Properties
 import org.scalacheck.Prop.forAll
-import redef.data.{Err, Ok, SafeTry}
+import redef.data.{Err, Maybe, Ok, Result, SafeTry, maybe}
 
 object SafeTryProperties extends Properties("SafeTry"):
   final class First extends Exception
@@ -38,6 +38,13 @@ object SafeTryProperties extends Properties("SafeTry"):
       attempt[First](throw second)
       false
     catch case e: Second => e eq second
+
+  property("broad exception types leave Result and Maybe exits to the enclosing scope") =
+    val bad: Result[Int, String] = Err("missing")
+    val missing = Maybe.empty[Int]
+    val direct = Result[Int, String] { SafeTry[Int, Exception](bad.ok).toResult.getOrElse(7) }
+    val optional = maybe[Int] { SafeTry[Int, RuntimeException](missing.ok).toResult.getOrElse(8) }
+    direct == bad && optional.isEmpty
 
   property("a returned closure can use the computed value") =
     val r = SafeTry[() -> Int, First] {

@@ -15,15 +15,9 @@ object unsafe:
       case Err(e) => e
       case Ok(_)  => throw new NoSuchElementException("Ok.getErr")
 
-  extension [A](self: Optional[A])
-    def get: A = self match
-      case null => throw new NoSuchElementException("Null.get")
-      case p    => p.value
-
+  extension [A](self: Maybe[A])
     /** Empty creates a fresh exception, so this conversion does not commute
      * with `map` under result equality. Use `toResult` for a stable error.
      */
     @experimental
-    def toTry: Try[A] = self match
-      case null => Err(new NoSuchElementException("null.get"))
-      case p    => Ok(p.value)
+    def toTry: Try[A] = self.withErr(new NoSuchElementException("empty Maybe"))

@@ -2,4 +2,4 @@ package redef
 
 object Predef:
 
-  export redef.data.{Result, Optional, Maybe}
+  export redef.data.{Result, Maybe}

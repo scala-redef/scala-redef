@@ -19,6 +19,14 @@ object ResultProperties extends Properties("Result"):
   import laws.{binds, maps, values}
   include(laws.monad.all)
 
+  property("bind-derived pairing and accumulating product disagree on two failures") =
+    org.scalacheck.Prop:
+      val a: Result[Int, List[String]] = Err(List("first"))
+      val b: Result[Int, List[String]] = Err(List("second"))
+      val sequential = a.flatMap(x => b.map(y => (x, y)))
+      sequential == Err(List("first")) && a.zip(b) == sequential &&
+        a.product(b) == Err(List("first", "second"))
+
   property("Applicative laws for error-accumulating ap and product") = forAll:
     (a: Result[Int, List[String]], b: Result[Int, List[String]], c: Result[Int, List[String]]) =>
       val f: Int -> Int = _ + 1
@@ -89,11 +97,10 @@ object ResultProperties extends Properties("Result"):
       val expected: Either[Error, String] = a.flatMap(f).flatMap(g)
       left.toEither == expected && right.toEither == expected
 
-  property("zip and product accumulate like traverseAll") =
+  property("product and map2 accumulate lifted errors like traverseAll") =
     values.forall: a =>
       values.forall: b =>
         val pair = List(a, b)
-        a.zip(b).map((x, y) => List(x, y)) == Result.traverseAll(pair)(identity) &&
         a.toErr(List).product(b.toErr(List)).map((x, y) => List(x, y)) == Result.traverseAll(
           pair
         )(identity) &&
@@ -209,14 +216,14 @@ object ResultProperties extends Properties("Result"):
       r.mapErr(g).toEither == r.toEither.left.map(g) &&
       r.swap.mapErr(f) == r.map(f).swap
 
-  property("Coproduct universal property for fold, unfold, getOrElse, valueOr, merge and transform") = forAll:
+  property("Coproduct universal property for fold, unfold, getOrElse, getOr, merge and transform") = forAll:
     (ref: Either[String, Int], d: Int) =>
       val r: Result[Int, String] = Result.fromEither(ref)
       val same: Result[Int, Int] = r.mapErr(_.length)
       r.fold(Ok(_), Err(_)) == r &&
       Result.unfold[Int, String, Int](x => x + 1, _.length)(r.ok) == r.fold(_ + 1, _.length) &&
       r.getOrElse(d) == r.fold(identity, _ => d) &&
-      r.valueOr(_.length) == r.fold(identity, _.length) &&
+      r.getOr(_.length) == r.fold(identity, _.length) &&
       same.merge == same.fold(identity, identity) &&
       r.transform(n => Ok(n + 1), s => Err(s.length)) == r.fold(n => Ok(n + 1), s => Err(s.length))
 
@@ -233,7 +240,6 @@ object ResultProperties extends Properties("Result"):
       nested.flattenUnion == nested.flatten[Long, String | Boolean] &&
       nested.joinOkUnion == nested.joinOk[Long, String | Boolean] &&
       optNested.flattenUnion(false) == optNested.flatten[Int, String | Boolean](false) &&
-      a.andUnion(b) == a.and[Long, String | Boolean](b) &&
       a.zipUnion(b) == a.zip[Long, String | Boolean](b)
 
   property("Result.accumulate agrees with Applicative product and traverse") = forAll:
@@ -250,6 +256,16 @@ object ResultProperties extends Properties("Result"):
         assert(h.toOption == a.toOption)
         h.ok
       } == a
+
+  property("accErr lifts each executed check before combining in registration order") = forAll:
+    (a: Result[Int, String], b: Result[Int, String], c: Result[Int, String]) =>
+      val actual = Result.accumulate[Int, List[String]]:
+        val x = a.accErr
+        val y = b.accErr
+        val z = c.accErr
+        x.ok + y.ok + z.ok
+      val expected = a.toErr(List).product(b.toErr(List)).product(c.toErr(List))
+      actual == expected.map { case ((x, y), z) => x + y + z }
 
   property("opt-in BoxedEquality agrees with boxed payload equality and hash lookup") =
     import Result.Conversions.BoxedEquality.{*, given}
@@ -318,16 +334,18 @@ object ResultProperties extends Properties("Result"):
 
   property("Either round trip, withEither, projections and eliminators") = forAll:
     (ref: Either[String, Int], x: Int, p: Int => Boolean) =>
+      def accept(value: scala.Conversion.into[Either[String, Int]]): Either[String, Int] = value
       val r: Result[Int, String] = Result.from(ref)
       var seen = List.empty[Int]
       r.foreach(v => seen = v :: seen)
+      accept(r) == ref && r.to[Either[String, Int]] == ref && (Result.from(r) eq r) &&
       r.toEither == ref && Result.fromEither(ref) == r &&
       r.withEither(_.map(_ + 1)) == r.map(_ + 1) &&
       r.swap.toEither == ref.swap && r.swap.swap == r &&
       r.isOk == ref.isRight && r.isErr == ref.isLeft &&
       r.fold(_.toString, identity) == ref.fold(identity, _.toString) &&
       Result.unfold[Int, String, Int](v => (v + 1) * 2, _.length)(r.ok) == r.fold(v => (v + 1) * 2, _.length) &&
-      r.valueOr(_.length) == ref.fold(_.length, identity) &&
+      r.getOr(_.length) == ref.fold(_.length, identity) &&
       r.foldLeft(10)(_ + _) == ref.fold(_ => 10, 10 + _) &&
       r.toOption == ref.toOption && r.errOption == ref.swap.toOption &&
       r.toSeq == ref.toSeq && seen == ref.toOption.toList &&

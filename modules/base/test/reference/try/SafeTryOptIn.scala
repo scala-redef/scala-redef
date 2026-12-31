@@ -11,14 +11,16 @@ object SafeTryOptIn:
   val attempt: Any = SafeTry.ok[Int, Exception](42) // Error
   val accumulated = stable.toErr(List).product(stable.toErr(List))
   val validated = Result.traverseAll(List(stable))(identity)
-  val sequential = stable.and(stable) // Error
-  val sequentialUnion = stable.andUnion(stable) // Error
+  val dependent = stable.andThen(n => Ok(n + 1))
+  val sequential = stable.zip(stable) // Error
+  val sequentialUnion = stable.zipUnion(stable) // Error
+  val traced = stable.andTrace(stable) // Error
   val bound = stable.flatMap(n => Ok(n + 1)) // Error
   val boundUnion = stable.flatMapUnion(n => Ok(n + 1)) // Error
+  val joined = stable.map(_ => stable).joinOk // Error
+  val flattened = stable.map(_ => stable).flatten // Error
   val consed = stable cons Ok(EmptyTuple) // Error
   val prepended = stable *: Ok(EmptyTuple) // Error
-  val nested = stable.zip(stable) // Error
-  val nestedUnion = stable.zipUnion(stable) // Error
   val success = unsafe.get(stable) // Error
   val failureValue = unsafe.getErr(stable) // Error
 
@@ -29,7 +31,7 @@ object SafeTryOptIn:
   val filtered = ordinary.filter(_ > 0) // Error
   val collected = ordinary.collect { case n if n > 0 => n } // Error
   val guarded = for n <- ordinary if n > 0 yield n // Error
-  val empty = Optional.empty[Int]
+  val empty = Maybe.empty[Int]
   val unitError = empty.withErr(())
   import redef.data.unsafe.toTry
   val exceptionError = empty.toTry // Error

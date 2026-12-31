@@ -1,10 +1,38 @@
 package redef.testing
 
-import redef.data.{Err, Ok, Result}
+import scala.Conversion.into
+import redef.data.{Err, FromResult, Maybe, Ok, Result, ToResult}
 import utest.*
 
 object ResultTestSuite extends TestSuite:
   val tests = Tests:
+    test("widening the error channel never projects a named error to absence"):
+      val failed: Result[Int, String] = Err("reason")
+      val widened: Result[Int, String | Null] = failed
+      val missing: Maybe[Int] = Err(null)
+      assert(
+        failed.to[Result[Int, String]] eq failed,
+        failed.to[Result[Int, String | Null]] eq failed,
+        widened.to[Result[Int, String | Null]] eq failed,
+        failed.to[Result[AnyVal, Any]] eq failed,
+        missing.to[Maybe[Int]] eq missing,
+        missing.to[Option[Int]].isEmpty,
+        Ok(1).to[Option[Int]].contains(1),
+        failed.to[Maybe[Int]].isEmpty,
+        failed.to[Option[Int]].isEmpty,
+        failed.to[Seq[Int]].isEmpty
+      )
+
+    test("custom Result adapters work at into parameters and explicit conversions"):
+      case class Code(n: Int) derives CanEqual
+      given ToResult[Int, String, Code] = c => Result.cond(c.n >= 0, c.n, "negative")
+      given FromResult[Int, String, Code] = _.fold(Code(_), _ => Code(-1))
+      def read(c: into[Code]): Code = c
+      val success = Result.from(Code(7))
+      val failure = Result.from(Code(-2))
+      assert(success == Ok(7), failure == Err("negative"))
+      assert(read(success) == Code(7), failure.to[Code] == Code(-1))
+
     test("Result conforms directly to IterableOnce[T] and preserves LUB in heterogeneous lists"):
       val ok: Result[Int, String] = Result.ok(7)
       val err: Result[Int, String] = Result.err("nope")

@@ -2,7 +2,7 @@ package redef
 
 import org.scalacheck.{Prop, Properties}
 import org.scalacheck.Prop.forAll
-import redef.data.{Err, Ok, Optional, Present, Result}
+import redef.data.{Err, Maybe, Ok, Result}
 import redef.typeclass.*
 
 object FunctorProperties extends Properties("Functor"):
@@ -15,17 +15,19 @@ object FunctorProperties extends Properties("Functor"):
       ): Boolean =
         strict(a)(identity) == a && strict(strict(a)(_ + 1))(_.toString) == strict(a)(x => (x + 1).toString) &&
         a.filter(_ > 0).filter(_ % 2 == 0) == a.filter(x => x > 0 && x % 2 == 0) && a.zip(b) == paired
-      def optional[A](x: Option[A]): Optional[A] = x.fold(Optional.empty[A])(Present(_))
+      def optional[A](x: Option[A]): Maybe[A] = x.fold(Maybe.empty[A])(Ok(_))
       val right = ys.headOption
       laws(xs, ys, xs.zip(ys)) && laws(o, right, o.zip(right)) &&
-      laws[Optional](optional(o), optional(right), optional(o.zip(right)))
+      laws[Maybe](optional(o), optional(right), optional(o.zip(right)))
 
   property("Mappable defers Iterator callbacks and preserves order") = Prop:
     def mapped[F[_]: Mappable](xs: F[Int]^)(f: Int => Int): F[Int]^{xs, f} = xs.map(f)
     var calls = 0
     val it = mapped(Iterator(1, 3))(n => { calls += 1; n + 1 })
     calls == 0 && it.next() == 2 && calls == 1 && it.toList == List(4) && calls == 2 &&
-    mapped(List(1, 3))(_ + 1) == List(2, 4)
+    mapped(List(1, 3))(_ + 1) == List(2, 4) && mapped(Option(1))(_ + 1) == Some(2) &&
+    mapped[Maybe](Ok(1))(_ + 1) == Ok(2) &&
+    mapped[[A] =>> Result[A, String]](Err("bad"))(_ + 1) == Err("bad")
 
   property("Bifunctor respects declaration order and Result maps only successes") = forAll:
     (x: Either[Int, String]) =>

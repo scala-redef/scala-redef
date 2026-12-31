@@ -14,8 +14,9 @@ object SafeTry:
     def toResult: Result[T, E] = attempt
 
   /**
-   * Evaluates `r` once. Only exceptions matching `E` become errors. Generic
-   * callers must forward `TypeTest[Exception, E]` from the call site. Treat
+   * Evaluates `r` once. Only exceptions matching `E` become errors. Boundary
+   * exits propagate even when `E` is `Exception` or `RuntimeException`.
+   * Generic callers must forward `TypeTest[Exception, E]` from the call site. Treat
    * unchecked type tests (E092) as errors to avoid matching an erased `E`.
    * `Matchable` rules out direct widening to `Any`, but cannot protect external
    * writes.
@@ -27,6 +28,8 @@ object SafeTry:
       val r1 = r
       Ok(r1)
     catch
+      // The compiler only supplies CanThrow for an unguarded catch.
+      case exit: scala.util.boundary.Break[?] => throw exit
       case ex: Exception =>
         ex match
           case matches(e) => Err(e)

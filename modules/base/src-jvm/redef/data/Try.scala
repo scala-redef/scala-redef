@@ -4,52 +4,36 @@ import scala.annotation.experimental
 import scala.util.control.NonFatal
 
 /**
- * The `Try` type represents a computation that may fail during evaluation by
- * raising an exception. It holds either a successfully computed value or the
- * exception that was thrown. This is similar to the [[redef.data.Result]] type,
- * but with different semantics.
+ * `Try[T]` is an alias for `Result[T, Throwable]`. `Try(expr)` evaluates `expr` once
+ * and returns `Ok(value)` or `Err(exception)` for a non-fatal exception.
  *
- * A `Try[T]` is either an [[Ok]][T] or an [[Err]][Throwable].
+ * `map`, `andThen` and the experimental `flatMap` propagate existing errors.
+ * They do not catch exceptions from their callbacks. If the next step can throw, put it inside `Try`:
  *
- * For example, consider a computation that performs division on user-defined
- * input. `Try` can reduce or eliminate the need for explicit exception handling
- * in all of the places where an exception might be thrown.
+ * ```scala
+ * import redef.data.Try
  *
- * Example:
+ * def divide(dividend: Try[Int], divisor: Int): Try[Int] =
+ *   dividend.andThen(n => Try(n / divisor))
  *
- * {{{
- *   import scala.io.StdIn
- *   import redef.data.{Try, Ok, Err}
+ * val quotient = divide(Try("12".toInt), 3) // Ok(4)
+ * val failed = divide(Try("12".toInt), 0)   // Err containing an ArithmeticException
+ * ```
  *
- *   def divide: Try[Int] = {
- *     val dividend = Try(StdIn.readLine("Enter an Int that you'd like to divide:\n").toInt)
- *     val divisor = Try(StdIn.readLine("Enter an Int that you'd like to divide by:\n").toInt)
- *     val problem = dividend.flatMap(x => divisor.map(y => x/y))
- *     problem match {
- *       case Ok(v) =>
- *         println("Result of " + dividend.get + "/"+ divisor.get +" is: " + v)
- *         Ok(v)
- *       case Err(e) =>
- *         println("You must've divided by zero or entered something that's not an Int. Try again!")
- *         println("Info from the exception: " + e.getMessage)
- *         divide
- *     }
- *   }
- *
- * }}}
- *
- * `Try.apply` and the experimental `filter` and `collect` capture non-fatal
- * exceptions. Rejected filters and guards create fresh exceptions, so combining
- * predicates can change equality. Combining partial functions can also change
- * the reported value. `Try` is a type alias. `Result.map` and `Result.flatMap`
- * propagate existing errors but do not catch exceptions. Use `flatMap(x =>
- * Try(f(x)))` if `f` can throw.
+ * `Try.apply` and the experimental methods `catchException`, `filter` and `collect`
+ * let `boundary.break` reach its scope so `.ok` can exit an enclosing `Result` or `maybe` block.
+ * `filter` and `collect` catch non-fatal exceptions. Rejected filters and guards create
+ * fresh exceptions, so combining predicates can change equality. Combining partial
+ * functions can also change the reported value.
  */
 type Try[+T] = Result[T, Throwable]
 
 object Try:
 
   import Result.*
+
+  // Scala's NonFatal includes boundary.Break, even though it carries a control transfer.
+  private def isExit(e: Throwable): Boolean = e.isInstanceOf[scala.util.boundary.Break[?]]
 
   extension [T](result: Try[T]) {
 
@@ -76,7 +60,7 @@ object Try:
      * this if this is a `Failure`.
      */
     @experimental
-    def collect[U](pf: PartialFunction[T, U]): Try[U] = result match {
+    def collect[U](pf: PartialFunction[T, U]^): Try[U] = result match {
       case Err(exception) => Err(exception)
       case Ok(value) =>
         try
@@ -88,7 +72,7 @@ object Try:
                   "Partial function not defined for " + value
                 )
               )
-        catch case NonFatal(e) => Err(e)
+        catch case NonFatal(e) if !isExit(e) => Err(e)
     }
 
     /**
@@ -107,7 +91,7 @@ object Try:
                 s"Predicate does not hold for ${value}"
               )
             )
-        catch case NonFatal(exc) => Err(exc)
+        catch case NonFatal(e) if !isExit(e) => Err(e)
     }
 
     /**
@@ -175,25 +159,24 @@ object Try:
    *
    * The evaluation of `r` is attempted once.
    *
-   * Any non-fatal exception is caught and results in a `Failure` that holds the
-   * exception.
+   * Returns `Err` for non-fatal exceptions except `boundary.Break`.
    *
    * @param r
    *   the result value to compute
    * @return
-   *   the result of evaluating the value, as a `Ok` or `Failure`
+   *   the result of evaluating the value, as an `Ok` or `Err`
    */
   def apply[T](r: => T): Try[T] =
     try
       val r1 = r
       Ok(r1)
-    catch case NonFatal(e) => Err(e)
+    catch case NonFatal(e) if !isExit(e) => Err(e)
 
-  /** Evaluates `body`, catching exceptions accepted by `handler` as errors. */
+  /** Catches exceptions accepted by `handler`. Boundary exits always propagate. */
   @experimental
   def catchException[T, E](handler: PartialFunction[Throwable, E]^)(body: => T): Result[T, E] =
     try Ok(body)
-    catch case ex: Throwable => Err(handler.applyOrElse(ex, throw _))
+    catch case ex: Throwable if !isExit(ex) => Err(handler.applyOrElse(ex, throw _))
 
   /** Converts `Result[T, Throwable]` into `scala.util.Try[T]`. */
   given scuTryFromResult: [T] => FromResult[T, Throwable, scala.util.Try[T]] =
@@ -207,7 +190,7 @@ object Try:
 
   /** Opt-in implicit conversion from `scala.util.Try` to `Try` (`Result[T, Throwable]`). */
   object FromScalaTry:
-    given [T] => Conversion[scala.util.Try[T], Try[T]] = Result.from(_)(using scuTryToResult)
+    given [T] => Conversion[scala.util.Try[T], Try[T]] = scuTryToResult(_)
 
   /**
    * Each `None` creates a distinct `NoSuchElementException`. Use `Result.fromOption` / `okOr`

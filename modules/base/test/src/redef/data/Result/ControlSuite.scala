@@ -2,6 +2,7 @@ package redef.testing
 
 import scala.annotation.tailrec
 import scala.language.implicitConversions
+import scala.util.boundary
 import scala.util.boundary.Label
 import scala.caps.Mutable
 
@@ -23,15 +24,17 @@ object ResultControlSuite extends TestSuite:
   @tailrec
   private def tryFoldDirect[T, U, E](initial: U, f: (U, T) => Result[U, E])(
       xs: List[T]
-  ): Result[U, E] = Result[U, E]:
+  ): Result[U, E] = boundary[Result[U, E]]:
     xs match
-      case Nil    => initial
-      case h :: t => Result.break(tryFoldDirect(f(initial, h).ok, f)(t))
+      case Nil => Ok(initial)
+      case h :: t => f(initial, h) match
+        case Ok(next)  => Result.break(tryFoldDirect(next, f)(t))
+        case e: Err[E] => e
 
   private def tryFold[T, U, E](initial: U, f: (U, T) => Result[U, E])(
       xs: List[T]
   ): Result[U, E] = Result[U, E]:
-    // A single boundary keeps the recursive call in tail position after union erasure.
+    // The recursive call stays in tail position inside the non-inline scope.
     @tailrec def loop(acc: U, rest: List[T]): U = rest match
       case Nil    => acc
       case h :: t => loop(f(acc, h).bind, t)

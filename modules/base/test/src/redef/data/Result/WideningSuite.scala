@@ -25,7 +25,6 @@ object ResultWideningSuite extends TestSuite:
       val widenedJoined = nested.joinOk
       val widenedFlat = nested.flatten
       val widenedRequired = missing.flatten(Lookup)
-      val widenedAnd = failed.and(next)
       val widenedPair = failed.zip(next)
       val widenedList: List[Result[Int, Domain]] = List(
         widenedChained,
@@ -48,25 +47,27 @@ object ResultWideningSuite extends TestSuite:
       val joined = nested.joinOkUnion
       val flat = nested.flattenUnion
       val required = missing.flattenUnion(Lookup)
-      val anded = failed.andUnion(next)
       val pair = failed.zipUnion(next)
       val replaced = failed.orElse(next)
       val recovered = failed.orElse(Ok(2))
       type Both = Parse.type | Lookup.type
       val mixed: Result[Int, Both] = chained.andThen(_ => Ok(2))
+      // A named union lets Scala 3.10 capture-check callbacks that return the same error.
+      val transformed = mixed.transform(Ok(_), Err(_))
+      val handled = mixed.handleErr(Err(_))
+      val lifted = chained.toErr(List)
+      val exact: Result[Int, List[Both]] = lifted
       val results: List[Result[Int, Both]] =
-        List(chained, chainedAgain, mixed, bound, ensured, ensuredOr, filtered, joined, flat, required)
-      val paired: Result[(Int, Int), Both] = anded
-      val errors: Result[(Int, Int), List[Both]] = pair
+        List(chained, chainedAgain, mixed, transformed, handled, bound, ensured, ensuredOr, filtered, joined, flat, required)
+      val paired: Result[(Int, Int), Both] = pair
       val fallback: Result[Int, Lookup.type] = replaced
       val pure: Result[Int, Nothing] = recovered
       assert(
         widenedList.forall(_ == next),
-        widenedAnd == Err(Parse),
-        widenedPair == Err(List(Parse, Lookup)),
+        widenedPair == Err(Parse),
         results.forall(_ == next),
+        exact == Err(List(Lookup)),
         paired == Err(Parse),
-        errors == Err(List(Parse, Lookup)),
         fallback == next,
         pure == Ok(2)
       )

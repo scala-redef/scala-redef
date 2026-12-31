@@ -4,6 +4,7 @@ CHECKED_LANGUAGE = [
     "-source:future",
     "-preview",
     "-Wsafe-init",
+    "-Werror",
     "-Yexplicit-nulls",
     "-language:strictEquality",
     "-language:experimental.captureChecking",
