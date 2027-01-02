@@ -1,0 +1,16 @@
+package build.modules.base.`benchmark-jvm`
+
+import mill.*
+import mill.contrib.jmh.JmhModule
+
+object `package` extends build.CommonModule with JmhModule with mill.api.DefaultTaskModule:
+  def moduleDeps = Seq(build.redef.base.jvm)
+  def jmhCoreVersion = "1.37"
+  def defaultTask() = "runJmh"
+  override def scalacOptions = Task {
+    val opts = super.scalacOptions()
+    if Task.env.get("REDEF_OPT_INLINE").contains("1") then
+      opts ++ Seq("-opt", "-opt-inline:redef.data.**,redef.typeclass.**")
+    else opts
+  }
+  object test extends CommonTestModule

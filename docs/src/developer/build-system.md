@@ -6,7 +6,11 @@ Run `./mill` from the repository root with a JDK, Node.js for Scala.js, and Clan
 
 If Mill reports `Cannot find **/scala-library-2.13.*.jar`, compare `mill --version` with `./mill --version`. A standalone Mill 1.0.0 binary ignores the project pin and expects the old library layout. Use `./mill` or `make test` instead.
 
-Keep `checkedLanguage` in `build.mill` and `CHECKED_LANGUAGE` in `scalacopts.bzl` in sync. Libraries, tests and benchmarks use `-source:future`, `-preview` and `-Yexplicit-nulls`. They enable `captureChecking`, `erasedDefinitions`, `pureFunctions`, `modularity` and `inlineTraits` through `-language:experimental.<name>`.
+Mill loads `mill-contrib-jmh` to compile the build. Only `modules/base/benchmark-jvm/package.mill` applies `JmhModule`, which adds the JMH runtime. Run `./mill modules.base.benchmark-jvm.test` from the repository root.
+
+`CommonTestModule` supplies uTest. Only base tests add ScalaCheck and Discipline. Keep `checkedLanguage` in `build.mill` and `CHECKED_LANGUAGE` in `scalacopts.bzl` in sync.
+
+Libraries, tests and benchmarks use `-source:future`, `-preview` and `-Yexplicit-nulls`. They enable `captureChecking`, `erasedDefinitions`, `pureFunctions`, `modularity` and `inlineTraits` through `-language:experimental.<name>`.
 
 Scala 3.10.0 ignores `-Ycc`. Use `-language:experimental.captureChecking` instead. The standard `scala.Conversion.into` type needs no language flag. For example:
 

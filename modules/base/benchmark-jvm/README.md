@@ -1,38 +1,37 @@
 # Base Module Benchmarks
 
-The JVM benchmarks use `redef.data.Result` and fixed-width arithmetic from `redef.base.jvm`.
-Only the benchmark module depends on the JMH runtime.
+The root build loads the JMH plugin. Only this [JVM module](package.mill) uses the JMH runtime.
+It compiles benchmark callers against `redef.base.jvm`.
 
 ## How to run
 
-Run these commands from the `scala-redef` repository root. The default task runs JMH.
+Run all commands from the `scala-redef` repository root.
 
 ```sh
-# Correctness regression checks for the benchmarks
-./mill redef.modules.base.benchmark.jvm.test
-
 # Check literal folding and primitive arithmetic without running the full JVM test suite
 ./mill redef.base.jvm.checkArithmetic
 
+./mill modules.base.benchmark-jvm.test
+
 # List JMH benchmarks
-./mill redef.modules.base.benchmark.jvm -l
+./mill modules.base.benchmark-jvm -l
 
 # Run Result or arithmetic benchmarks with GC allocation profiling
-./mill redef.modules.base.benchmark.jvm '.*ResultBench.*' -prof gc -foe true
-./mill redef.modules.base.benchmark.jvm '.*ArithmeticBench.*' -prof gc -foe true
+./mill modules.base.benchmark-jvm '.*ResultBench.*' -prof gc -foe true
+./mill modules.base.benchmark-jvm '.*ArithmeticBench.*' -prof gc -foe true
 
 # Compare the same expression across dispatch paths, or select individual operations
-./mill redef.modules.base.benchmark.jvm '.*ArithmeticBench.*Mixed$' -prof gc -foe true
-./mill redef.modules.base.benchmark.jvm '.*ArithmeticBench.*(Sub|Mul|Neg|Shift)$' -prof gc -foe true
+./mill modules.base.benchmark-jvm '.*ArithmeticBench.*Mixed$' -prof gc -foe true
+./mill modules.base.benchmark-jvm '.*ArithmeticBench.*(Sub|Mul|Neg|Shift)$' -prof gc -foe true
 
 # Vary the number of FixedWidthInt implementations at a single call site
-./mill redef.modules.base.benchmark.jvm '.*ArithmeticBench\.polymorphicMixed$' -prof gc -foe true
+./mill modules.base.benchmark-jvm '.*ArithmeticBench\.polymorphicMixed$' -prof gc -foe true
 
 # Run a targeted subset (e.g. direct style vs Applicative product / map2)
-./mill redef.modules.base.benchmark.jvm '.*(productAccumulate|map2Accumulate|directAccumulate|directFailFast)$' -prof gc -foe true
+./mill modules.base.benchmark-jvm '.*(productAccumulate|map2Accumulate|directAccumulate|directFailFast)$' -prof gc -foe true
 
 # Optional: compare with Scala 3 JVM bytecode optimizer (-opt -opt-inline)
-REDEF_OPT_INLINE=1 ./mill redef.modules.base.benchmark.jvm '.*(productAccumulate|map2Accumulate|traverseAccumulate|pipelineAndThen)$' -prof gc -foe true
+REDEF_OPT_INLINE=1 ./mill modules.base.benchmark-jvm '.*(productAccumulate|map2Accumulate|traverseAccumulate|pipelineAndThen)$' -prof gc -foe true
 ```
 
 ## Result scopes
@@ -40,7 +39,7 @@ REDEF_OPT_INLINE=1 ./mill redef.modules.base.benchmark.jvm '.*(productAccumulate
 Run all five scopes and their controls with an extra rare-error profile:
 
 ```sh
-./mill redef.modules.base.benchmark.jvm '.*ResultBench\.(direct.*|andThenFailFast|map2Accumulate|pipeline(FoldFromResult|Unfold.*))$' \
+./mill modules.base.benchmark-jvm '.*ResultBench\.(direct.*|andThenFailFast|map2Accumulate|pipeline(FoldFromResult|Unfold.*))$' \
   -t 1 -f 3 -p errorPercent=0,1,50,100 -prof gc -foe true
 ```
 

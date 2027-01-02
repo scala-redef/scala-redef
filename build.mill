@@ -3,7 +3,6 @@
 package build
 
 import mill.*, scalalib.*
-import mill.contrib.jmh.JmhModule
 import mill.scalajslib.ScalaJSModule
 import mill.scalanativelib.ScalaNativeModule
 
@@ -30,35 +29,19 @@ trait CommonModule extends ScalaModule:
 
   trait CommonTestModule extends ScalaTests with TestModule.Utest:
     def scalacOptions = checkedLanguage ++ Seq("-experimental", "-Wconf:id=E092:error,id=E165:error")
-    def mvnDeps = Seq(
-      mvn"com.lihaoyi::utest::0.10.0-RC1",
-      mvn"org.scalacheck::scalacheck::1.19.0",
-    )
-
-trait BaseModule extends CommonModule:
-  override def moduleDir = mill.api.BuildCtx.workspaceRoot / "modules" / "base"
-
-  trait BaseTests extends CommonTestModule:
-    override def mvnDeps = super.mvnDeps() ++ Seq(mvn"org.typelevel::discipline-core::1.7.0")
+    def mvnDeps = Seq(mvn"com.lihaoyi::utest::0.10.0-RC1")
 
 object redef extends Module:
-  object modules extends Module:
-    object base extends Module:
-      object benchmark extends Module:
-        object jvm extends CommonModule with JmhModule with mill.api.DefaultTaskModule:
-          override def moduleDir = redef.base.jvm.moduleDir / "benchmark-jvm"
-          def moduleDeps = Seq(redef.base.jvm)
-          def jmhCoreVersion = "1.37"
-          def defaultTask() = "runJmh"
-          override def scalacOptions = Task {
-            val opts = super.scalacOptions()
-            if Task.env.get("REDEF_OPT_INLINE").contains("1") then
-              opts ++ Seq("-opt", "-opt-inline:redef.data.**,redef.typeclass.**")
-            else opts
-          }
-          object test extends CommonTestModule
-
   object base extends Module:
+    trait BaseModule extends CommonModule:
+      override def moduleDir = mill.api.BuildCtx.workspaceRoot / "modules" / "base"
+
+      trait BaseTests extends CommonTestModule:
+        override def mvnDeps = super.mvnDeps() ++ Seq(
+          mvn"org.scalacheck::scalacheck::1.19.0",
+          mvn"org.typelevel::discipline-core::1.7.0",
+        )
+
     object jvm extends JvmBase
 
     trait JvmBase extends BaseModule:
